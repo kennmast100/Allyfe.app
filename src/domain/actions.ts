@@ -1,4 +1,4 @@
-import type { AppState, Apprentice, Artisan, BankDetails, Category, City, Client, ImageRef, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
+import type { AppState, Apprentice, HistoryEntry, Artisan, BankDetails, Category, City, Client, ImageRef, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
 import {
   CITIES,
   MIN_DESCRIPTION,
@@ -6,7 +6,8 @@ import {
   JOB_ROLES,
   compareOffers,
   serviceName,
-  planDue,
+  clientFee,
+  planCharge,
   supplyNeed,
   avatarFor,
   displayPhone,
@@ -169,7 +170,8 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
   const alert = (uid: string, text: string, jobId?: string) => {
     (s.alerts[uid] ??= []).unshift({ id: id('al'), text, at: now, read: false, jobId });
   };
-  const log = (j: Job, label: string, by: string) => j.history.push({ label, by, at: now });
+  /** `views`: other wording for the client or artisan (null hides the line from them). */
+  const log = (j: Job, label: string, by: string, views?: HistoryEntry['views']) => j.history.push({ label, by, at: now, ...(views ? { views } : {}) });
   const expect = (j: Job, ...st: Job['status'][]) => {
     if (!st.includes(j.status)) fail('This job has moved on. Refresh to see its latest status.');
   };
@@ -216,12 +218,23 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         credit(ALLYFE_ACCOUNT, sp.deliveryHeld, `Delivery (Allyfe logistics) · ${sp.ref}`);
         j.escrow -= sp.deliveryHeld;
       }
-      // Reconciliation: whatever is left of the materials money goes back to the client.
-      const leftover = j.escrow - (j.serviceFee ?? 0);
+      // Reconciliation: whatever is left of the materials money goes back to the client, with its share of Allyfe's fee.
+      const leftover = j.escrow - (j.serviceFee ?? 0) - (j.clientFee ?? 0);
       if (leftover > 0) {
-        credit(j.clientId, leftover, `Materials savings returned · ${j.title}`);
-        j.escrow -= leftover;
-        sp.refunded = leftover;
+        const feeBack = Math.min(j.clientFee ?? 0, clientFee(leftover, j.tier));
+        credit(j.clientId, leftover + feeBack, `Materials savings returned · ${j.title}`);
+        j.escrow -= leftover + feeBack;
+        j.clientFee = (j.clientFee ?? 0) - feeBack;
+        sp.refunded = leftover + feeBack;
+      }
+      // Allyfe's fee on the materials and delivery is earned once they're delivered; only the fee on the
+      // workmanship stays held (and is refunded if the job is refunded later).
+      const feeOnWork = Math.min(j.clientFee ?? 0, clientFee(j.serviceFee ?? 0, j.tier));
+      const earned = (j.clientFee ?? 0) - feeOnWork;
+      if (earned > 0) {
+        credit(ALLYFE_ACCOUNT, earned, `Client service fee on materials · ${sp.ref}`);
+        j.escrow -= earned;
+        j.clientFee = feeOnWork;
       }
       j.deliveredMaterials.push(
         ...sp.lines.map((l) => {
@@ -233,9 +246,9 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         }),
       );
       j.status = 'ready';
-      log(j, `All materials delivered and reconciled${leftover > 0 ? ` · ${formatNaira(leftover)} savings returned to client` : ''}`, 'Allyfe Supply');
+      log(j, `All materials delivered and reconciled${sp.refunded ? ` · ${formatNaira(sp.refunded)} savings returned to client` : ''}`, 'Allyfe Supply', { artisan: 'All materials delivered to the site' });
       alert(j.artisanId!, `All materials for “${j.title}” are at the client's home. Go and start work on ${j.scheduledDay}. Address: ${j.addr}.`, j.id);
-      if (leftover > 0) alert(j.clientId, `All materials for “${j.title}” have arrived. ${formatNaira(leftover)} you didn't need was returned to your wallet.`, j.id);
+      if (sp.refunded) alert(j.clientId, `All materials for “${j.title}” have arrived. ${formatNaira(sp.refunded)} you didn't need was returned to your wallet.`, j.id);
       alertRep(j, `Supply ${sp.ref} for “${j.title}” is complete.`);
       return;
     }
@@ -248,6 +261,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
   const refundEscrow = (j: Job, label: string) => {
     credit(j.clientId, j.escrow, label);
     j.escrow = 0;
+    j.clientFee = 0;
   };
 
   switch (action.type) {
@@ -400,6 +414,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (charge.due > 0) debit(c.id, charge.due, `Paid into Allyfe · ${j.title}`, 'hold');
       if (charge.due < 0) credit(c.id, -charge.due, `Difference returned · ${j.title}`);
       j.escrow += charge.due;
+      if (charge.fee) j.clientFee = (j.clientFee ?? 0) + charge.fee;
       j.serviceFee = b.serviceFee;
       j.artisanId = b.artisanId;
       j.acceptedBidId = b.id;
@@ -411,7 +426,9 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
           alert(x.artisanId, `${c.name} chose another artisan for “${j.title}”.`, j.id);
         }
       });
-      log(j, `Accepted ${name(b.artisanId)}'s quotation · ${formatNaira(b.serviceFee)} workmanship${charge.payNow ? ' · paid into Allyfe' : ' · materials to be priced by market vendors'}`, c.name);
+      log(j, `Accepted ${name(b.artisanId)}'s quotation · ${formatNaira(b.serviceFee)} workmanship${charge.payNow ? ` · ${formatNaira(charge.due)} paid into Allyfe (incl. Allyfe service fee)` : ' · materials to be priced by market vendors'}`, c.name, {
+        artisan: `Accepted ${name(b.artisanId)}'s quotation · ${formatNaira(b.serviceFee)} workmanship`,
+      });
       if (charge.billable.length) {
         const supplyId = id('s');
         const rep = pickRep(j.city);
@@ -462,7 +479,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       withdrawVendorOffer(sp, v.id);
       sp.offers.push({ id: id('of'), vendorId: v.id, items, deliveryFee: 0, deliveryDays: Math.round(action.deliveryDays), note: action.note.trim().slice(0, 300), status: 'active', at: now });
       const full = items.length === Object.values(need).filter((q) => q > 0).length && items.every((i) => i.qty === need[i.lineId]);
-      log(j, `${v.name} offered ${full ? 'the full list' : `${items.length} of ${sp.lines.length} items`}`, v.name);
+      log(j, `${v.name} offered ${full ? 'the full list' : `${items.length} of ${sp.lines.length} items`}`, v.name, { client: null, artisan: null });
       alertRep(j, `${v.name} sent a ${full ? 'full' : 'partial'} offer for ${sp.ref} (“${j.title}”).`);
       break;
     }
@@ -485,18 +502,22 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const delivery = Math.round(action.deliveryFee ?? 0);
       if (!(delivery >= 0 && delivery <= 500000)) fail('Enter the delivery fee (0 if Allyfe delivers free).');
       const total = opt.materials + delivery;
-      sp.plan = {
-        kind: opt.kind, allocations: opt.allocations, materials: opt.materials, delivery, total, due: planDue(j, total),
+      const charge = planCharge(j, total);
+      const plan = (sp.plan = {
+        kind: opt.kind, allocations: opt.allocations, materials: opt.materials, delivery, total, due: charge.due, allyfeFee: charge.fee,
         substitutions: opt.substitutions, needsArtisan, recommendedAt: now,
-      };
+      });
       syncSupply(j);
       const who = opt.vendorIds.map(name).join(' + ');
-      log(j, `${r.name} picked ${opt.kind === 'single' ? 'one vendor' : 'a combination of vendors'} (${who}): materials ${formatNaira(opt.materials)} + delivery ${formatNaira(delivery)}${opt.complete ? '' : ' · partial, the rest stays in sourcing'}`, r.name);
+      log(j, `${r.name} picked ${opt.kind === 'single' ? 'one vendor' : 'a combination of vendors'} (${who}): materials ${formatNaira(opt.materials)} + delivery ${formatNaira(delivery)}${opt.complete ? '' : ' · partial, the rest stays in sourcing'}`, r.name, {
+        client: `${r.name} sent the materials quotation: ${formatNaira(plan.due)} to pay`,
+        artisan: `${r.name} sent the materials quotation to the client`,
+      });
       if (needsArtisan) {
         const subs = opt.allocations.filter((a) => a.substitute).map((a) => `${a.substitute} instead of ${sp.lines.find((l) => l.id === a.lineId)!.name}`);
         alert(j.artisanId!, `Substitute in the vendor list for “${j.title}”: ${subs.join('; ')}. Please check it is technically suitable.`, j.id);
       }
-      alert(j.clientId, `${r.name} sent the materials quotation for “${j.title}”: pay ${formatNaira(sp.plan.due)} to start delivery.${needsArtisan ? ' It includes a substitute; the artisan has been asked to check it, or you can approve it yourself.' : ''}`, j.id);
+      alert(j.clientId, `${r.name} sent the materials quotation for “${j.title}”: pay ${formatNaira(plan.due)} to start delivery.${needsArtisan ? ' It includes a substitute; the artisan has been asked to check it, or you can approve it yourself.' : ''}`, j.id);
       break;
     }
     case 'withdrawPlan': {
@@ -555,11 +576,14 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         need[al.lineId] -= al.qty;
         if (need[al.lineId] < 0) fail('An item would be allocated twice. Your representative will send a new quotation.');
       }
-      const due = planDue(j, plan.total);
+      const { due, fee } = planCharge(j, plan.total);
       if (due > 0) {
         debit(c.id, due, `Materials${j.escrow < (j.serviceFee ?? 0) ? ' and workmanship' : ''} paid into Allyfe · ${j.title}`, 'hold');
         j.escrow += due;
+        j.clientFee = (j.clientFee ?? 0) + fee;
       }
+      plan.due = due;
+      plan.allyfeFee = fee;
       plan.clientOkAt = now;
       sp.deliveryHeld = (sp.deliveryHeld ?? 0) + plan.delivery;
       if (plan.needsArtisan && !plan.artisanOkAt) {
@@ -567,7 +591,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         log(j, 'Client approved the substitutes without waiting for the artisan', c.name);
         alert(j.artisanId!, `${c.name} approved the substitute for “${j.title}” without waiting for your check. Please look at the materials when they arrive.`, j.id);
       }
-      log(j, `Client approved the quotation and paid ${formatNaira(due)} into Allyfe`, c.name);
+      log(j, `Client approved the quotation and paid ${formatNaira(due)} into Allyfe`, c.name, { artisan: 'Client approved the materials quotation and paid' });
       // Payment made: one purchase order per vendor goes out straight away.
       const byVendor = new Map<string, PurchaseOrder['lines']>();
       for (const al of plan.allocations) {
@@ -607,7 +631,8 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!total) fail('You confirmed nothing. Use Decline instead.');
       o.status = 'confirmed';
       const short = o.lines.filter((l) => (l.confirmed ?? 0) < l.qty);
-      log(j, `${v.name} confirmed ${o.ref} · stock reserved${short.length ? ` · ${short.map((l) => `${l.qty - (l.confirmed ?? 0)} ${l.name}`).join(', ')} returned to sourcing` : ''}`, v.name);
+      const shortText = short.length ? ` · ${short.map((l) => `${l.qty - (l.confirmed ?? 0)} ${l.name}`).join(', ')} returned to sourcing` : '';
+      log(j, `${v.name} confirmed ${o.ref} · stock reserved${shortText}`, v.name, { client: `${o.ref} stock reserved${shortText}`, artisan: `${o.ref} stock reserved${shortText}` });
       if (short.length) alertRep(j, `${v.name} could only confirm part of ${o.ref}. ${short.length} item${short.length > 1 ? 's' : ''} returned to sourcing for ${supplyOf(j).ref}.`);
       syncSupply(j);
       break;
@@ -619,7 +644,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (o.vendorId !== v.id) fail('This purchase order is for another vendor.');
       if (o.status !== 'issued') fail('You have already answered this purchase order.');
       o.status = 'declined';
-      log(j, `${v.name} declined ${o.ref}${action.note.trim() ? `: ${action.note.trim()}` : ''} · items returned to sourcing`, v.name);
+      log(j, `${v.name} declined ${o.ref}${action.note.trim() ? `: ${action.note.trim()}` : ''} · items returned to sourcing`, v.name, { client: `${o.ref} could not be supplied · being sourced again`, artisan: `${o.ref} could not be supplied · being sourced again` });
       alertRep(j, `${v.name} declined ${o.ref}. The items are back in sourcing for ${supplyOf(j).ref}.`);
       syncSupply(j);
       break;
@@ -633,7 +658,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!action.waybill.trim()) fail('Add the delivery details (rider, vehicle, phone, time) so the client knows what to expect.');
       o.status = 'dispatched';
       o.waybill = action.waybill.trim();
-      log(j, `${o.ref} picked up from ${name(o.vendorId)} · ${o.waybill}`, r.name);
+      log(j, `${o.ref} picked up from ${name(o.vendorId)} · ${o.waybill}`, r.name, { client: `${o.ref} on the way · ${o.waybill}`, artisan: `${o.ref} on the way to the client` });
       syncSupply(j);
       alert(o.vendorId, `Allyfe is collecting ${o.ref}: ${o.waybill}. Hand over the reserved stock.`, j.id);
       alert(j.clientId, `Your materials for “${j.title}” are on the way (${o.ref}): ${o.waybill}. Check each item when it arrives.`, j.id);
@@ -662,7 +687,8 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       j.escrow -= paid;
       credit(o.vendorId, paid, `Materials · ${o.ref} · ${j.title}`);
       txn(c.id, `Materials paid to ${name(o.vendorId)} (${o.ref})`, paid, 'out');
-      log(j, `Client received ${o.ref} · ${formatNaira(paid)} paid to ${name(o.vendorId)}${short.length ? ` · short: ${short.join(', ')} (returned to sourcing)` : ''}`, c.name);
+      const shortNote = short.length ? ` · short: ${short.join(', ')} (returned to sourcing)` : '';
+      log(j, `Client received ${o.ref} · ${formatNaira(paid)} paid to ${name(o.vendorId)}${shortNote}`, c.name, { client: `You received ${o.ref} · ${formatNaira(paid)} paid to the vendor${shortNote}`, artisan: `Client received ${o.ref}${shortNote}` });
       alert(o.vendorId, `${c.name} received ${o.ref}. ${formatNaira(paid)} is in your wallet.${short.length ? ` Short: ${short.join(', ')}.` : ''}`, j.id);
       if (short.length) alertRep(j, `${o.ref} arrived short (${short.join(', ')}). Those items are back in sourcing for ${sp.ref}.`);
       syncSupply(j);
@@ -693,7 +719,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (o.vendorId !== v.id || o.status !== 'refused' || !o.refusal) fail('There is nothing to collect for this order.');
       if (o.refusal!.pickedUpAt) fail('Already marked as collected.');
       o.refusal!.pickedUpAt = now;
-      log(j, `${v.name} got the refused goods of ${o.ref} back`, v.name);
+      log(j, `${v.name} got the refused goods of ${o.ref} back`, v.name, { client: `The refused goods of ${o.ref} are back with the vendor`, artisan: null });
       alert(j.clientId, `The materials you refused (${o.ref}) are back with the vendor.`, j.id);
       alertRep(j, `${v.name} confirmed the refused goods of ${o.ref} are back in their shop.`);
       break;
@@ -735,7 +761,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const r = s.users[repId] as Rep;
       [r.rating, r.ratingCount] = addRating(r.rating ?? 0, r.ratingCount ?? 0, stars);
       sp.repRating = { stars, text: action.text.trim().slice(0, 300), at: now };
-      log(j, `Client rated the representative ★ ${stars}`, c.name);
+      log(j, `Client rated the representative ★ ${stars}`, c.name, { artisan: null });
       alert(r.id, `${c.name} rated how you handled ${sp.ref} ★ ${stars}${sp.repRating.text ? `: “${sp.repRating.text}”` : '.'}`, j.id);
       break;
     }
@@ -808,9 +834,11 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const a = s.users[j.artisanId!] as Artisan;
       credit(a.id, split.artisan, `Service fee · ${j.title} (after ${split.rate} Allyfe fee)`);
       credit(ALLYFE_ACCOUNT, split.platform, `${split.rate} fee · ${j.tier} job ${j.ref}`);
+      if (j.clientFee) credit(ALLYFE_ACCOUNT, j.clientFee, `Client service fee · ${j.tier} job ${j.ref}`);
       a.jobsDone += 1;
-      txn(c.id, `Service fee released · ${j.title}`, j.escrow, 'out');
+      txn(c.id, `Workmanship released · ${j.title}`, split.serviceFee, 'out');
       j.escrow = 0;
+      j.clientFee = 0;
       j.status = 'completed';
       log(j, 'Job done · artisan paid', c.name);
       alert(a.id, `${c.name} confirmed the work. ${formatNaira(split.artisan)} is in your wallet (${formatNaira(split.serviceFee)} service fee minus the ${split.rate} Allyfe fee).`, j.id);
@@ -864,7 +892,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const amount = j.escrow;
       refundEscrow(j, `Refund · ${j.title}`);
       j.status = 'refunded';
-      log(j, `Refund of ${formatNaira(amount)}${j.deliveredMaterials.length ? ' · delivered materials are not refundable' : ''}`, c.name);
+      log(j, `Refund of ${formatNaira(amount)}${j.deliveredMaterials.length ? ' · delivered materials are not refundable' : ''}`, c.name, { artisan: 'Job cancelled by the client' });
       if (j.artisanId && j.noShows.every((x) => x.artisanId !== j.artisanId)) alert(j.artisanId, `${c.name} cancelled “${j.title}”.`, j.id);
       break;
     }
@@ -882,7 +910,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const earliest = earliestWorkDay(now);
       j.preferredDays = j.preferredDays.filter((x) => x >= earliest);
       if (!j.preferredDays.length) j.preferredDays = [earliest];
-      log(j, `Looking for another artisan · ${formatNaira(j.escrow)} still held`, c.name);
+      log(j, `Looking for another artisan · ${formatNaira(j.escrow)} still held`, c.name, { artisan: null });
       artisansFor(j).forEach((a) => alert(a.id, `A ${serviceName(j.category).toLowerCase()} job in ${j.city} needs a new artisan: “${j.title}”. Some materials are already on site.`, j.id));
       break;
     }

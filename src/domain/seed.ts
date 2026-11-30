@@ -2,7 +2,7 @@ import type { AppState, Artisan, Category, Client, Job, Post, QuoteLine, Rep, Us
 import { MATERIALS, dayKey, earliestWorkDay } from './rules';
 import { reduce, type Action } from './actions';
 
-export const STATE_VERSION = 8;
+export const STATE_VERSION = 9;
 
 const H = 3600_000;
 const D = 24 * H;
@@ -69,12 +69,13 @@ export function seedState(now = Date.now()): AppState {
     { id: 'v-oilmill', role: 'vendor', city: 'Port Harcourt', market: 'Oil Mill Market', ownerName: 'Musa Bello', categories: ['Electrician', 'Plumber', 'AC Technician', 'Welder'], name: 'Oil Mill Electricals & Plumbing', phone: '0803 000 1515', area: 'Oil Mill, Port Harcourt', bank: 'Zenith •••• 1515', avatar: { bg: '#E0F2FE', skin: '#5A3420', hair: 'short', shirt: '#0369A1' }, verification: vendorDocs },
     { id: 'v-glass', role: 'vendor', city: 'Port Harcourt', market: 'Rumuokoro Market', ownerName: 'Peace Amadi', categories: ['Glass Installer', 'Aluminium Fabricator', 'Cleaner'], name: 'Rumuokoro Glass & Aluminium', phone: '0803 000 1919', area: 'Rumuokoro, Port Harcourt', bank: 'Access Bank •••• 1919', avatar: { bg: '#EDE9FE', skin: '#7A4A2A', hair: 'long', shirt: '#6D28D9' }, verification: vendorDocs },
     { id: 'v-wuse', role: 'vendor', city: 'Abuja', market: 'Wuse Market', ownerName: 'Emmanuel Okon', categories: ['AC Technician'], name: 'Wuse Cooling Centre', phone: '0803 000 2505', area: 'Wuse Market, Abuja', bank: 'UBA •••• 2505', avatar: { bg: '#E0F2FE', skin: '#6B3F22', hair: 'short', shirt: '#0284C7' }, verification: vendorDocs },
+    { id: 'v-utako', role: 'vendor', city: 'Abuja', market: 'Utako Market', ownerName: 'Ibrahim Sule', categories: ['AC Technician'], name: 'Utako Cooling Hub', phone: '0803 000 2909', area: 'Utako Market, Abuja', bank: 'Stanbic •••• 2909', avatar: { bg: '#FEF3C7', skin: '#5A3420', hair: 'short', shirt: '#B45309' }, verification: vendorDocs },
     { id: 'v-deidei', role: 'vendor', city: 'Abuja', market: 'Dei-Dei Building Materials Market', ownerName: 'Aisha Lawal', categories: ['Tiler'], name: 'Dei-Dei Tiles & Ceramics', phone: '0803 000 2606', area: 'Dei-Dei, Abuja', bank: 'Access •••• 2606', avatar: { bg: '#FFE4E0', skin: '#7A4A2A', hair: 'wrap', shirt: '#BE123C' }, verification: vendorDocs },
     { id: 'v-garki', role: 'vendor', city: 'Abuja', market: 'Garki Market', ownerName: 'Chukwudi Obi', categories: ['Tiler', 'Builder'], name: 'Garki Building Materials', phone: '0803 000 2707', area: 'Garki Market, Abuja', bank: 'Fidelity •••• 2707', avatar: { bg: '#DCFCE7', skin: '#5A3420', hair: 'short', shirt: '#15803D' }, verification: vendorDocs },
     { id: 'v-tradefair', role: 'vendor', city: 'Lagos', market: 'Trade Fair Complex', ownerName: 'Bisi Ade', categories: ['Plumber', 'Electrician', 'Tiler'], name: 'Trade Fair Supplies', phone: '0803 000 1616', area: 'Ojo, Lagos', bank: 'GTBank •••• 1616', avatar: { bg: '#EDE9FE', skin: '#7A4A2A', hair: 'short', shirt: '#6D28D9' }, verification: vendorDocs },
   ];
   const reps: Rep[] = [
-    { id: 'r-halima', role: 'rep', city: 'Abuja', name: 'Halima Yusuf', phone: '0803 000 2808', area: 'Wuse, Abuja', bank: '', markets: ['Wuse Market', 'Dei-Dei Building Materials Market', 'Garki Market'], rating: 4.6, ratingCount: 14, avatar: { bg: '#E8ECF3', skin: '#5A3420', hair: 'wrap', shirt: '#7C3AED' } },
+    { id: 'r-halima', role: 'rep', city: 'Abuja', name: 'Halima Yusuf', phone: '0803 000 2808', area: 'Wuse, Abuja', bank: '', markets: ['Wuse Market', 'Utako Market', 'Dei-Dei Building Materials Market', 'Garki Market'], rating: 4.6, ratingCount: 14, avatar: { bg: '#E8ECF3', skin: '#5A3420', hair: 'wrap', shirt: '#7C3AED' } },
     { id: 'r-ifeoma', role: 'rep', city: 'Port Harcourt', name: 'Ifeoma Briggs', phone: '0803 000 1818', area: 'Mile 3, Port Harcourt', bank: '', markets: ['Mile 3 Market', 'Oil Mill Market', 'Rumuokoro Market'], rating: 4.7, ratingCount: 9, avatar: { bg: '#FEF3C7', skin: '#6B3F22', hair: 'long', shirt: '#F59E0B' } },
   ];
   const users: Record<string, User> = {};
@@ -127,7 +128,7 @@ export function seedState(now = Date.now()): AppState {
       },
     ],
     posts,
-    wallets: { 'c-kenneth': BIG, 'c-ada': BIG, 'c-tolu': BIG, 'c-ngozi': BIG, 'a-bayo': 54000, 'a-kunle': 120000, 'v-wuse': 0, 'v-deidei': 0, 'v-garki': 0, 'a-emeka': 86500, 'a-chidi': 42000, 'a-ibrahim': 61000, 'a-blessing': 23000, 'a-tunde': 9000, 'a-grace': 0, 'a-chinedu': 12000, 'a-david': 18000, 'a-femi': 30000, 'a-musa': 15000, 'a-kelechi': 27000, 'a-joy': 8000, 'a-segun': 19000, 'a-ikenna': 11000, 'v-mile3': 64500 - 60000, 'v-oilmill': 0, 'v-glass': 0, 'v-tradefair': 0 },
+    wallets: { 'c-kenneth': BIG, 'c-ada': BIG, 'c-tolu': BIG, 'c-ngozi': BIG, 'a-bayo': 54000, 'a-kunle': 120000, 'v-wuse': 0, 'v-utako': 0, 'v-deidei': 0, 'v-garki': 0, 'a-emeka': 86500, 'a-chidi': 42000, 'a-ibrahim': 61000, 'a-blessing': 23000, 'a-tunde': 9000, 'a-grace': 0, 'a-chinedu': 12000, 'a-david': 18000, 'a-femi': 30000, 'a-musa': 15000, 'a-kelechi': 27000, 'a-joy': 8000, 'a-segun': 19000, 'a-ikenna': 11000, 'v-mile3': 64500 - 60000, 'v-oilmill': 0, 'v-glass': 0, 'v-tradefair': 0 },
     txns: {
       'v-mile3': [
         { id: 'xv3', label: 'Withdrawal to UBA •••• 1414', amount: 60000, kind: 'out', at: now - 8 * D },
@@ -317,6 +318,23 @@ export function seedState(now = Date.now()): AppState {
   play('c-ngozi', { type: 'rateJob', jobId: 'j-s2', work: 5, attitude: 4, text: 'Beautiful finish and the shower drains well. Started a bit late on day one.' }, a2 + 4 * D + 13 * H);
   play('c-ngozi', { type: 'rateRep', jobId: 'j-s2', stars: 4, text: 'Handled the cracked tiles quickly. Would like updates a bit earlier.' }, a2 + 4 * D + 13 * H + 5 * 60000);
 
+  // COMBINED QUOTATION DEMO (live): Wuse Cooling Centre can only supply half the list; Utako Cooling Hub offers the rest.
+  // Halima has not acted yet: she compares, sends the client one combined quotation, and each vendor gets its own order.
+  const a3 = now - 7 * H;
+  postSample({
+    id: 'j-c1', ref: 'AB-5103', clientId: 'c-tolu', addr: '14 Aminu Kano Crescent, Wuse 2', artisanId: 'a-bayo', title: 'Service and re-gas 4 split ACs', category: 'AC Technician', tier: 'Basic', at: a3, workDay: a3 + 2 * D, media: ['room'], fee: 40000,
+    desc: 'Four split ACs (1.5 HP) in the flat are blowing warm air. Service all four, re-gas them, replace two weak capacitors and redo the pipe insulation and drain hoses outside.',
+    lines: [line('AC Technician', 'ac-gas', 4, 'R410A, sealed cylinder'), line('AC Technician', 'ac-cap', 2, '35/5 µF'), line('AC Technician', 'ac-insul', 3), line('AC Technician', 'ac-drain', 2), line('AC Technician', 'ac-copper', 1, '¼" + ⅜", 3 m')],
+    message: 'I will service all four units in one visit.',
+  });
+  offer('j-c1', 'v-wuse', [['ac-gas', 2, 17500], ['ac-cap', 'all', 7200], ['ac-insul', 'all', 4900]], 0, a3 + 2 * H, 'Only 2 kg of R410A left until Friday.');
+  say(HALIMA, 'j-c1', 'v-wuse', 'Can you do all 4 kg of gas, and the drain hoses and copper set?', a3 + 2 * H + 20 * 60000);
+  say('v-wuse', 'j-c1', 'v-wuse', 'Sorry ma, only 2 kg of gas now and no drain hose or copper in stock.', a3 + 2 * H + 40 * 60000);
+  say(HALIMA, 'j-c1', 'v-utako', 'Please price 2 kg of R410A, 2 drain hoses and one ¼" + ⅜" copper set for Wuse 2.', a3 + 3 * H);
+  offer('j-c1', 'v-utako', [['ac-gas', 2, 17800], ['ac-drain', 'all', 2400], ['ac-copper', 'all', 27000]], 0, a3 + 4 * H, 'Gas is genuine R410A, sealed.');
+  say('v-utako', 'j-c1', 'v-utako', 'Done ma, offer sent. Ready for pickup today.', a3 + 4 * H + 5 * 60000);
+  say('c-tolu', 'j-c1', 'client', 'Hello Halima, any update on the AC parts?', a3 + 5 * H);
+
   // Wallets: clients start from friendly round numbers, with one top-up covering what they paid above.
   for (const [id, start] of Object.entries(START)) {
     const spent = BIG - s.wallets[id];
@@ -332,14 +350,15 @@ export function seedState(now = Date.now()): AppState {
 
 /** Accounts offered on the sign-in screen (staging only). */
 export const DEMO_ACCOUNTS: { id: string; note: string }[] = [
-  { id: 'c-tolu', note: 'Sample 1 (simple, completed) · client' },
-  { id: 'a-bayo', note: 'Sample 1 · AC technician' },
-  { id: 'v-wuse', note: 'Sample 1 · vendor, supplied everything' },
+  { id: 'c-tolu', note: 'Sample 1 (completed) + combined quotation demo · client' },
+  { id: 'a-bayo', note: 'Sample 1 + combined demo · AC technician' },
+  { id: 'v-wuse', note: 'Combined demo · vendor with half the list' },
+  { id: 'v-utako', note: 'Combined demo · vendor supplying the rest' },
   { id: 'c-ngozi', note: 'Sample 2 (complex, completed) · client' },
   { id: 'a-kunle', note: 'Sample 2 · tiling team, Premium job' },
   { id: 'v-deidei', note: 'Sample 2 · vendor, tiles + replacement' },
   { id: 'v-garki', note: 'Sample 2 · vendor, adhesive + substitute grout' },
-  { id: 'r-halima', note: 'Samples 1 and 2 · representative (Abuja)' },
+  { id: 'r-halima', note: 'Combined demo: send one quotation · representative (Abuja)' },
   { id: 'c-kenneth', note: 'Client · a materials quotation to pay' },
   { id: 'c-ada', note: 'Client · has 3 open jobs' },
   { id: 'r-ifeoma', note: 'Allyfe market representative · Port Harcourt' },

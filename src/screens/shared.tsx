@@ -462,7 +462,7 @@ export function Terms() {
         <h4>2. Quotations</h4>
         <p>Artisans quote the materials (quantity and specification) and their workmanship fee. They do not price materials. Accepting a quotation costs nothing when materials have to be bought.</p>
         <h4>3. Materials and payment</h4>
-        <p>The materials list goes to verified market vendors in your city, who add today’s prices for what they have in stock. Your Allyfe representative picks the best vendor (or a combination) and sends you one total: materials, delivery and workmanship. You pay that into Allyfe, which holds it. Nobody is paid at that point.</p>
+        <p>The materials list goes to verified market vendors in your city, who add today’s prices for what they have in stock. Your Allyfe representative picks the best vendor (or a combination) and sends you one total: materials, delivery and workmanship. Allyfe’s service fee is added as its own line. You pay that into Allyfe, which holds it. Nobody is paid at that point.</p>
         <p>If a vendor offers a substitute for an item, the artisan is notified and can confirm it is suitable. You may also approve the substitute yourself without waiting for the artisan; you then accept responsibility for that choice.</p>
         <h4>4. Delivery and communication</h4>
         <p>You deal only with your Allyfe representative, never with vendors directly. Vendors confirm and reserve the stock; the representative arranges pickup and delivery to your address. Each vendor is paid only for the items you confirm you received. Check every item before you confirm.</p>
@@ -471,7 +471,8 @@ export function Terms() {
         <h4>5. The work</h4>
         <p>The artisan taps “Work started” on the agreed day and “Work finished” when done. The artisan is paid only when you tap “Job done”. Premium jobs are inspected by an Allyfe supervisor first.</p>
         <h4>Allyfe fee</h4>
-        <p>Allyfe keeps a company fee from the artisan’s workmanship fee when a job is done: <b>5% on Basic and Pro jobs, 10% on Premium jobs</b>. This is between Allyfe and the artisan; clients pay the quoted price and nothing extra. Materials carry no fee.</p>
+        <p><b>Client service fee:</b> Allyfe adds a service fee to the client’s total: <b>5% on Basic and Pro jobs, 7% on Premium jobs</b>, shown as its own line before you pay. It is held with your payment; the part on materials is kept once they are delivered, and the part on workmanship when you tap “Job done”. If money is refunded to you, the fee on that money is refunded too.</p>
+        <p><b>Artisan fee:</b> Allyfe also keeps a fee from the artisan’s workmanship when a job is done: 5% on Basic and Pro jobs, 10% on Premium jobs. This is between Allyfe and the artisan.</p>
         <h4>6. Not as described</h4>
         <p>If the artisan arrives and the job is not what you described, they may mark it “Not as described”. You then forfeit 10% of the service fee for their visit; the other 90% is refunded. Materials already delivered stay with you.</p>
         <h4>7. If the artisan doesn’t show up</h4>

@@ -14,6 +14,7 @@ import {
   TIER_FEATURES,
   WORK_OPTIONS,
   bidCharge,
+  clientFeePercent,
   completionSplit,
   earliestWorkDay,
   formatNaira,
@@ -735,13 +736,17 @@ export function JobHeader({ job: j, artisanView }: { job: Job; artisanView?: boo
 /** Full-screen view of a job's photos and videos, with next/previous when there are several. */
 function Lightbox({ media, start, onClose }: { media: string[]; start: number; onClose: () => void }) {
   const [i, setI] = useState(start);
+  const [fit, setFit] = useState(false);
   const many = media.length > 1;
   return (
-    <div className="lightbox" role="dialog" aria-modal="true" aria-label={`Photo ${i + 1} of ${media.length}`} onClick={onClose}>
+    <div className={'lightbox' + (fit ? ' fit' : '')} role="dialog" aria-modal="true" aria-label={`Photo ${i + 1} of ${media.length}`}>
       <button className="lb-close" aria-label="Close" onClick={onClose}>
         ✕
       </button>
-      <div className="lb-pic" onClick={(e) => e.stopPropagation()}>
+      <button className="lb-fit" onClick={() => setFit(!fit)}>
+        {fit ? 'Fill screen' : 'Show whole photo'}
+      </button>
+      <div className="lb-pic">
         <Picture src={media[i]} alt={`Job photo ${i + 1}`} />
       </div>
       {many && (
@@ -947,7 +952,7 @@ export function ClientJob({ job: j }: { job: Job }) {
           <div className="card money sand">
             <div className="tot">
               <span>Workmanship released to {af}</span>
-              <span>{formatNaira(j.escrow)}</span>
+              <span>{formatNaira(j.escrow - (j.clientFee ?? 0))}</span>
             </div>
           </div>
           <button
@@ -991,7 +996,7 @@ export function ClientJob({ job: j }: { job: Job }) {
         <div className="focus bad">
           <h4>{af} didn't show up</h4>
           <p>
-            {af} got a 1★ rating for this job. Allyfe still holds <b>{formatNaira(j.escrow)}</b> (the service fee). What would you like to do?
+            {af} got a 1★ rating for this job. Allyfe still holds <b>{formatNaira(j.escrow)}</b> (the workmanship and Allyfe's fee on it). What would you like to do?
           </p>
           <div className="card option">
             <b className="t14">Choose another artisan</b>
@@ -1139,7 +1144,7 @@ export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
       </div>
       {!c.payNow ? (
         <Notice tone="info" icon="i">
-          <b>Nothing to pay yet.</b> When you accept, the materials list goes to market vendors in {j.city}, who add today's prices. Your Allyfe representative picks the best vendor and sends you one total (materials, delivery and {af}'s workmanship) to pay. Delivery starts once you pay. {af} is paid only when you tap <b>Job done</b>.
+          <b>Nothing to pay yet.</b> When you accept, the materials list goes to market vendors in {j.city}, who add today's prices. Your Allyfe representative picks the best vendor and sends you one total (materials, delivery, {af}'s workmanship and Allyfe's {clientFeePercent(j.tier)} service fee) to pay. Delivery starts once you pay. {af} is paid only when you tap <b>Job done</b>.
         </Notice>
       ) : (
       <div className="card money mt10">
@@ -1151,6 +1156,12 @@ export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
           <div>
             <span>Already held by Allyfe</span>
             <span>−{formatNaira(c.alreadyHeld)}</span>
+          </div>
+        )}
+        {c.fee > 0 && (
+          <div>
+            <span>Allyfe service fee ({clientFeePercent(j.tier)} · {j.tier} job)</span>
+            <span>{formatNaira(c.fee)}</span>
           </div>
         )}
         <div className="tot">

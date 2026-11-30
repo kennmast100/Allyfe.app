@@ -128,6 +128,8 @@ export type SupplyPlan = {
   /** What the client pays now: plan total plus any service fee not yet held, minus money Allyfe already holds for this job. */
   due: number;
   substitutions: number;
+  /** Allyfe's service fee on this payment (5% Basic/Pro, 7% Premium); included in `due`. */
+  allyfeFee: number;
   /** Substitutes need the artisan to confirm they are technically suitable before the client is asked to pay. */
   needsArtisan: boolean;
   recommendedAt: number;
@@ -193,7 +195,11 @@ export type JobStatus =
   | 'disputed'
   | 'cancelled';
 
-export type HistoryEntry = { label: string; by: string; at: number };
+/**
+ * One line of a job's activity. `views` gives the client or the artisan a different wording
+ * (or null to hide the line from them), so each person only sees what concerns them.
+ */
+export type HistoryEntry = { label: string; by: string; at: number; views?: { client?: string | null; artisan?: string | null } };
 export type JobRating = { work: number; attitude: number; stars: number; text: string; at: number };
 
 export type Job = {
@@ -226,6 +232,8 @@ export type Job = {
   deliveredMaterials: QuoteLine[];
   /** Artisans who didn't show up; they can't bid on this job again. */
   noShows: { artisanId: string; at: number }[];
+  /** Allyfe's service fee the client has paid on this job, held until Job done (refunded with any refund). */
+  clientFee?: number;
   history: HistoryEntry[];
   rating?: JobRating;
   createdAt: number;

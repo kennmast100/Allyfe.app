@@ -32,6 +32,10 @@ export const TIERS: Tier[] = ['Basic', 'Pro', 'Premium'];
 export const PLATFORM_FEE_RATES: Record<Tier, number> = { Basic: 0.05, Pro: 0.05, Premium: 0.1 };
 export const platformFee = (serviceFee: number, tier: Tier) => Math.round(serviceFee * PLATFORM_FEE_RATES[tier]);
 export const feePercent = (tier: Tier) => `${Math.round(PLATFORM_FEE_RATES[tier] * 100)}%`;
+/** Allyfe's service fee added to the client's total: 5% on Basic and Pro jobs, 7% on Premium. */
+export const CLIENT_FEE_RATES: Record<Tier, number> = { Basic: 0.05, Pro: 0.05, Premium: 0.07 };
+export const clientFee = (amount: number, tier: Tier) => (amount > 0 ? Math.round(amount * CLIENT_FEE_RATES[tier]) : 0);
+export const clientFeePercent = (tier: Tier) => `${Math.round(CLIENT_FEE_RATES[tier] * 100)}%`;
 
 /** Share of the service fee the client forfeits when an artisan finds the job misdescribed on arrival. */
 export const MISDESCRIBED_FORFEIT = 0.1;
@@ -271,10 +275,13 @@ export function billableMaterials(lines: QuoteLine[], delivered: QuoteLine[]): {
  * sends the best vendor quotation. With no materials to buy, the service fee is paid now
  * (less anything Allyfe already holds for this job).
  */
-export function bidCharge(job: Pick<Job, 'escrow' | 'deliveredMaterials'>, bid: { lines: QuoteLine[]; serviceFee: number }) {
+export function bidCharge(job: Pick<Job, 'escrow' | 'deliveredMaterials' | 'tier' | 'clientFee'>, bid: { lines: QuoteLine[]; serviceFee: number }) {
   const { billable, covered } = billableMaterials(bid.lines, job.deliveredMaterials);
   const payNow = billable.length === 0;
-  return { billable, covered, serviceFee: bid.serviceFee, alreadyHeld: job.escrow, payNow, due: payNow ? bid.serviceFee - job.escrow : 0 };
+  const held = job.escrow - (job.clientFee ?? 0);
+  const base = payNow ? bid.serviceFee - held : 0;
+  const fee = clientFee(base, job.tier);
+  return { billable, covered, serviceFee: bid.serviceFee, alreadyHeld: held, payNow, base, fee, due: base + fee };
 }
 
 /* ---------------- ratings & ranking ---------------- */
@@ -321,9 +328,10 @@ export function rankArtisans<T extends Artisan>(list: T[]): T[] {
 export type Split = { serviceFee: number; platform: number; artisan: number; rate: string };
 
 /** How the service fee still held is paid out when the client taps Job done. */
-export function completionSplit(job: Pick<Job, 'escrow' | 'tier'>): Split {
-  const platform = platformFee(job.escrow, job.tier);
-  return { serviceFee: job.escrow, platform, artisan: job.escrow - platform, rate: feePercent(job.tier) };
+export function completionSplit(job: Pick<Job, 'escrow' | 'tier' | 'clientFee'>): Split {
+  const serviceFee = job.escrow - (job.clientFee ?? 0);
+  const platform = platformFee(serviceFee, job.tier);
+  return { serviceFee, platform, artisan: serviceFee - platform, rate: feePercent(job.tier) };
 }
 
 /** The 10% rule on the service fee: what goes to the artisan for the visit and what returns to the client. */
@@ -551,19 +559,28 @@ export function compareOffers(supply: Pick<Supply, 'lines' | 'orders' | 'offers'
  * Money Allyfe holds for materials on this job that is not yet committed to a purchase order
  * (escrow minus the service fee and unpaid orders). Negative when the service fee itself is not paid yet.
  */
-export function supplyFunds(job: Pick<Job, 'escrow' | 'serviceFee' | 'supply'>): number {
+export function supplyFunds(job: Pick<Job, 'escrow' | 'serviceFee' | 'supply' | 'clientFee'>): number {
   const committed = (job.supply?.orders ?? [])
     .filter((o) => ['issued', 'confirmed', 'dispatched'].includes(o.status))
     .reduce((s, o) => s + o.lines.reduce((t, l) => t + (o.status === 'issued' ? l.qty : (l.confirmed ?? l.qty)) * l.unitPrice, 0) + o.deliveryFee, 0);
-  return job.escrow - (job.serviceFee ?? 0) - committed - (job.supply?.deliveryHeld ?? 0);
+  return job.escrow - (job.serviceFee ?? 0) - committed - (job.supply?.deliveryHeld ?? 0) - (job.clientFee ?? 0);
 }
 
 export const poTotal = (o: Pick<PurchaseOrder, 'lines' | 'deliveryFee' | 'status'>) =>
   o.lines.reduce((s, l) => s + (o.status === 'issued' ? l.qty : (l.confirmed ?? l.qty)) * l.unitPrice, 0) + o.deliveryFee;
 
 export const lineProgress = (l: SupplyLine) => `${l.delivered} of ${l.qty} ${l.unit}${l.qty === 1 ? '' : 's'}`;
-/** What the client pays to approve a plan (never negative; any saving is returned at the end). */
-export const planDue = (job: Pick<Job, 'escrow' | 'serviceFee' | 'supply'>, total: number) => Math.max(0, total - supplyFunds(job));
+/**
+ * What the client pays to approve a quotation: the materials and delivery (plus the workmanship if not yet
+ * paid) less money Allyfe already holds, plus Allyfe's service fee on that amount. Never negative; any saving
+ * is returned at the end.
+ */
+export function planCharge(job: Pick<Job, 'escrow' | 'serviceFee' | 'supply' | 'clientFee' | 'tier'>, total: number) {
+  const base = Math.max(0, total - supplyFunds(job));
+  const fee = clientFee(base, job.tier);
+  return { base, fee, due: base + fee };
+}
+export const planDue = (job: Pick<Job, 'escrow' | 'serviceFee' | 'supply' | 'clientFee' | 'tier'>, total: number) => planCharge(job, total).due;
 
 export const offerTotal = (items: OfferItem[], deliveryFee: number) => items.reduce((s, i) => s + i.qty * i.unitPrice, 0) + deliveryFee;
 

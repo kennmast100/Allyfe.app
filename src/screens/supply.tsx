@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { Avatar, Icon } from '../components/art';
 import { BackBar, Empty, Notice, TopBar, dayLabel, timeAgo } from '../components/ui';
 import { vendorServes } from '../domain/actions';
-import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, compareOffers, formatNaira, fullAddress, planDue, poTotal, serviceName, supplyFunds, supplyNeed } from '../domain/rules';
+import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, clientFeePercent, compareOffers, formatNaira, fullAddress, planDue, poTotal, serviceName, supplyFunds, supplyNeed } from '../domain/rules';
 import { repQueue, vendorQueue, vendorRecord } from '../domain/view';
 import type { Job, PurchaseOrder, Rep, Supply, SupplyOffer, Vendor } from '../domain/types';
 import { useApp } from '../store/store';
@@ -82,7 +82,7 @@ function PlanSummary({ supply, job, viewer }: { supply: Supply; job: Job; viewer
   const vendors = [...new Set(p.allocations.map((a) => a.vendorId))];
   const showVendors = viewer === 'rep';
   const feeUnpaid = Math.max(0, (job.serviceFee ?? 0) - job.escrow);
-  const held = p.total + feeUnpaid - p.due;
+  const held = p.total + feeUnpaid + p.allyfeFee - p.due;
   return (
     <div className="card plan">
       <div className="between">
@@ -134,6 +134,10 @@ function PlanSummary({ supply, job, viewer }: { supply: Supply; job: Job; viewer
                 <b>−{formatNaira(held)}</b>
               </div>
             )}
+            <div className="q-row sub">
+              <span>Allyfe service fee ({clientFeePercent(job.tier)} · {job.tier} job)</span>
+              <b>{formatNaira(p.allyfeFee)}</b>
+            </div>
             <div className="q-row tot pay">
               <span>{p.clientOkAt ? 'Paid' : viewer === 'client' ? 'To pay now' : 'Client pays'}</span>
               <b>{formatNaira(p.due)}</b>

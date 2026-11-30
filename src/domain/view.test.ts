@@ -103,7 +103,7 @@ describe('what each person can see', () => {
     // Only the offer the rep picked, limited to the chosen items: enough for the client's phone to check and pay it.
     expect(j6.supply!.offers.map((o) => o.vendorId)).toEqual(['v-mile3']);
     expect(c.jobs.find((j) => j.id === 'j-v5')!.supply!.offers).toEqual([]); // no quotation yet
-    expect(j6.supply!.plan?.due).toBe(170000);
+    expect(j6.supply!.plan?.due).toBe(170000 + 8500); // with the 5% Allyfe service fee
     // Paying works from the client's own copy of the data, as it does on the phone.
     const paid = reduce({ ...c, sessionUserId: 'c-kenneth' }, { type: 'clientReviewSupply', jobId: 'j-v6', ok: true, note: '', override: true }, T0, 'pay');
     expect(paid.jobs.find((j) => j.id === 'j-v6')!.supply!.orders).toHaveLength(1);

@@ -40,6 +40,14 @@ const withoutOffers = (sp: Supply | undefined, thread?: string): Supply | undefi
     messages: thread ? sp.messages.filter((m) => m.thread === thread) : [],
   };
 
+/** The job's activity as the client or artisan should see it: their own wording, no lines that don't concern them. */
+const historyFor = (j: Job, role: 'client' | 'artisan') =>
+  j.history.flatMap((h) => {
+    const v = h.views?.[role];
+    if (v === null) return [];
+    return [{ label: v ?? h.label, by: h.by, at: h.at }];
+  });
+
 /** A live supply request a vendor could still offer on. */
 const openForOffers = (j: Job) => {
   const sp = j.supply;
@@ -66,14 +74,15 @@ export function viewFor(state: AppState, userId: string | null): AppState {
   for (const j of state.jobs) {
     const sp = j.supply;
     if (me?.role === 'client' && j.clientId === me.id) {
-      jobs.push({ ...j, supply: withoutOffers(sp, 'client') });
+      jobs.push({ ...j, history: historyFor(j, 'client'), supply: withoutOffers(sp, 'client') });
       if (j.artisanId) phoneOk.add(j.artisanId);
       supplyPeople(sp);
       continue;
     }
     if (me?.role === 'artisan') {
       if (j.artisanId === me.id) {
-        jobs.push({ ...j, bids: j.bids.map((b) => (b.artisanId === me.id ? b : hiddenBid(b))), supply: withoutOffers(sp) });
+        // The artisan doesn't see money paid to vendors or Allyfe's client fee.
+        jobs.push({ ...j, escrow: j.escrow - (j.clientFee ?? 0), clientFee: undefined, history: historyFor(j, 'artisan'), bids: j.bids.map((b) => (b.artisanId === me.id ? b : hiddenBid(b))), supply: withoutOffers(sp) });
         phoneOk.add(j.clientId);
         supplyPeople(sp);
         continue;
