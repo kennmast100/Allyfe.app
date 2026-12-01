@@ -4,6 +4,7 @@ import {
   MIN_DESCRIPTION,
   CATEGORIES,
   JOB_ROLES,
+  combineOffers,
   compareOffers,
   serviceName,
   clientFee,
@@ -88,8 +89,11 @@ export type Action =
   /** `deliveryDays`: how soon the stock is ready for Allyfe to pick up. Vendors no longer charge delivery. */
   | { type: 'submitOffer'; jobId: string; items: OfferItem[]; deliveryFee?: number; deliveryDays: number; note: string }
   | { type: 'withdrawOffer'; jobId: string }
-  /** `deliveryFee`: what Allyfe charges to pick the materials up from the vendors and deliver them to site. */
-  | { type: 'recommendPlan'; jobId: string; kind: 'single' | 'combined'; vendorId?: string; deliveryFee?: number }
+  /**
+   * `deliveryFee`: what Allyfe charges to pick the materials up from the vendors and deliver them to site.
+   * `vendorIds`: for a combined quotation, the vendors the representative chose to combine (at least two).
+   */
+  | { type: 'recommendPlan'; jobId: string; kind: 'single' | 'combined'; vendorId?: string; vendorIds?: string[]; deliveryFee?: number }
   | { type: 'withdrawPlan'; jobId: string }
   | { type: 'artisanReviewSupply'; jobId: string; ok: boolean; note: string }
   /** `override`: the client approves a substitute themselves instead of waiting for the artisan. */
@@ -497,7 +501,19 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       expect(j, 'awarded', 'materials_on_the_way');
       const sp = supplyOf(j);
       if (sp.plan) fail('A quotation is already with the client.');
-      const opt = compareOffers(sp).find((o) => o.kind === action.kind && (action.kind === 'combined' || o.vendorId === action.vendorId)) || fail('That option is no longer available. Refresh the comparison.');
+      let opt;
+      if (action.kind === 'combined') {
+        // The representative chooses which vendors to combine; Allyfe never combines automatically.
+        const picked = [...new Set(action.vendorIds ?? [])];
+        if (picked.length < 2) fail('Pick at least two vendors to combine.');
+        const gone = picked.find((v) => !sp.offers.some((o) => o.vendorId === v && o.status === 'active'));
+        if (gone) fail(`${name(gone)} no longer has an offer on this request.`);
+        opt = combineOffers(sp, picked) || fail('That combination is no longer available. Refresh the comparison.');
+        const unused = picked.filter((v) => !opt!.vendorIds.includes(v));
+        if (unused.length) fail(`${unused.map(name).join(' and ')} ${unused.length > 1 ? 'are' : 'is'} not needed in this combination: the others cover it more cheaply. Untick ${unused.length > 1 ? 'them' : 'it'}.`);
+      } else {
+        opt = compareOffers(sp).find((o) => o.vendorId === action.vendorId) || fail('That option is no longer available. Refresh the comparison.');
+      }
       const needsArtisan = opt.substitutions > 0;
       const delivery = Math.round(action.deliveryFee ?? 0);
       if (!(delivery >= 0 && delivery <= 500000)) fail('Enter the delivery fee (0 if Allyfe delivers free).');
@@ -702,12 +718,19 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (o.status !== 'dispatched') fail('You can refuse a delivery once it is on its way.');
       if (!(MATERIAL_REJECT_REASONS as readonly string[]).includes(action.reason)) fail('Choose a reason from the list.');
       if (action.reason === 'Other' && !action.note.trim()) fail('Tell the vendor what is wrong with the materials.');
-      o.status = 'refused';
-      o.refusal = { reason: action.reason, note: action.note.trim(), at: now };
-      withdrawVendorOffer(sp, o.vendorId);
-      log(j, `Client refused ${o.ref}: ${action.reason} · items returned to sourcing`, c.name);
-      alert(o.vendorId, `${c.name} did NOT accept ${o.ref} for “${j.title}”: ${action.reason}${action.note.trim() ? ` (“${action.note.trim()}”)` : ''}. Under your vendor contract you take the goods back: Allyfe's rider will return them to your shop. Confirm when you have them. This delivery is not paid.`, j.id);
-      alertRep(j, `${c.name} refused ${o.ref} (${action.reason}). The items are back in sourcing for ${sp.ref}.`);
+      const note = action.note.trim();
+      // A combined order (one quotation, several vendors) is refused as a whole: every vendor's goods
+      // that are on the way go back, and each vendor is told their own goods are being returned.
+      const refused = sp.orders.filter((x) => x.id === o.id || (x.at === o.at && x.status === 'dispatched'));
+      for (const x of refused) {
+        x.status = 'refused';
+        x.refusal = { reason: action.reason, note, at: now };
+        withdrawVendorOffer(sp, x.vendorId);
+        alert(x.vendorId, `${c.name} did NOT accept ${refused.length > 1 ? `the combined delivery for “${j.title}”, which includes your order ${x.ref}` : `${x.ref} for “${j.title}”`}: ${action.reason}${note ? ` (“${note}”)` : ''}. Under your vendor contract you take the goods back: Allyfe's rider will return them to your shop. Confirm when you have them. This delivery is not paid.`, j.id);
+      }
+      const refs = refused.map((x) => x.ref).join(' and ');
+      log(j, `Client refused ${refs}: ${action.reason} · items returned to sourcing`, c.name);
+      alertRep(j, `${c.name} refused ${refs} (${action.reason}). ${refused.length > 1 ? `Goods go back to ${refused.map((x) => name(x.vendorId)).join(' and ')}. ` : ''}The items are back in sourcing for ${sp.ref}.`);
       alert(j.artisanId!, `${c.name} refused a materials delivery for “${j.title}” (${action.reason}). Allyfe Supply is re-sourcing it.`, j.id);
       syncSupply(j);
       break;

@@ -289,7 +289,7 @@ export function seedState(now = Date.now()): AppState {
   offer('j-s2', 'v-garki', [['hr-adhes', 5, 7200], ['hr-grout', 'all', 3200, 'Epoxy grout 2 kg, grey (cement grout out of stock)'], ['ti-trim', 'all', 2000]], 3000, a2 + 10 * H, 'Epoxy grout is fully waterproof, better for the shower.');
   say(HALIMA, 'j-s2', 'v-garki', 'Is the epoxy grout the same colour as the cement grout the artisan asked for?', a2 + 10 * H + 20 * 60000);
   say('v-garki', 'j-s2', 'v-garki', 'Yes ma, mid grey. It is dearer but it does not crack in wet areas.', a2 + 10 * H + 40 * 60000);
-  play(HALIMA, { type: 'recommendPlan', jobId: 'j-s2', kind: 'combined', deliveryFee: 8000 }, a2 + 12 * H);
+  play(HALIMA, { type: 'recommendPlan', jobId: 'j-s2', kind: 'combined', vendorIds: ['v-deidei', 'v-garki'], deliveryFee: 8000 }, a2 + 12 * H);
   say(HALIMA, 'j-s2', 'client', 'Good evening Ma. No single shop had everything, so I combined Dei-Dei (tiles) and Garki (adhesive, epoxy grout). Kunle is checking the grout.', a2 + 12 * H + 5 * 60000);
   play('a-kunle', { type: 'artisanReviewSupply', jobId: 'j-s2', ok: true, note: '' }, a2 + 14 * H);
   play('c-ngozi', { type: 'clientReviewSupply', jobId: 'j-s2', ok: true, note: '' }, a2 + 15 * H);
@@ -319,7 +319,7 @@ export function seedState(now = Date.now()): AppState {
   play('c-ngozi', { type: 'rateRep', jobId: 'j-s2', stars: 4, text: 'Handled the cracked tiles quickly. Would like updates a bit earlier.' }, a2 + 4 * D + 13 * H + 5 * 60000);
 
   // COMBINED QUOTATION DEMO (live): Wuse Cooling Centre can only supply half the list; Utako Cooling Hub offers the rest.
-  // Halima has not acted yet: she compares, sends the client one combined quotation, and each vendor gets its own order.
+  // Halima has not acted yet: she ticks the two vendors to combine, sends the client one combined quotation, and each vendor gets its own order.
   const a3 = now - 7 * H;
   postSample({
     id: 'j-c1', ref: 'AB-5103', clientId: 'c-tolu', addr: '14 Aminu Kano Crescent, Wuse 2', artisanId: 'a-bayo', title: 'Service and re-gas 4 split ACs', category: 'AC Technician', tier: 'Basic', at: a3, workDay: a3 + 2 * D, media: ['room'], fee: 40000,

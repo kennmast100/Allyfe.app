@@ -872,7 +872,8 @@ export function ClientJob({ job: j }: { job: Job }) {
           {pending.map((b) => (
             <BidRow key={b.id} bid={b} job={j} />
           ))}
-          {j.escrow === 0 && (
+          {/* Once quotations are in, Cancel sits inside each quotation the client opens. */}
+          {j.escrow === 0 && !pending.length && (
             <button className="btn secondary" onClick={() => confirm('Cancel this job?') && dispatch({ type: 'cancelJob', jobId: j.id }, 'Job cancelled.')}>
               Cancel job
             </button>
@@ -1189,6 +1190,16 @@ export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
           }}
         >
           {c.payNow ? `Accept and pay ${formatNaira(Math.max(0, c.due))}` : `Accept ${af}'s quotation`}
+        </button>
+      )}
+      {j.status === 'open' && j.escrow === 0 && (
+        <button
+          className="btn secondary mt8"
+          onClick={() => {
+            if (confirm('Cancel this job? Every artisan who sent a quotation will be told.') && dispatch({ type: 'cancelJob', jobId: j.id }, 'Job cancelled.')) go({ name: 'job', jobId: j.id });
+          }}
+        >
+          Cancel job
         </button>
       )}
     </>

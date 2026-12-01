@@ -85,7 +85,7 @@ describe('what each person can see', () => {
   });
 
   it("a vendor sees how much is already ordered elsewhere, but not from whom or at what price", () => {
-    let st = as(s, 'r-ifeoma', { type: 'recommendPlan', jobId: 'j-v1', kind: 'combined' });
+    let st = as(s, 'r-ifeoma', { type: 'recommendPlan', jobId: 'j-v1', kind: 'combined', vendorIds: ['v-mile3', 'v-oilmill'] });
     st = as(st, 'c-ada', { type: 'clientReviewSupply', jobId: 'j-v1', ok: true, note: '' });
     const sp = viewFor(st, 'v-oilmill').jobs.find((j) => j.id === 'j-v1')!.supply!;
     const others = sp.orders.filter((o) => o.vendorId !== 'v-oilmill');

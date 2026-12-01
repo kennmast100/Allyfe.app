@@ -510,10 +510,9 @@ const finish = (kind: SupplyOption['kind'], allocations: Allocation[], _offers: 
 };
 
 /**
- * Compares sourcing options for what is still needed:
- * every vendor who can supply the complete outstanding list on their own, and the
- * cheapest combination of vendors (line by line, splitting quantities, never
- * allocating any offered stock twice). Sorted complete-first, then by total cost.
+ * The complete-supply options for what is still needed: every vendor who can supply the whole outstanding
+ * list on their own, cheapest first. Combinations are never made automatically: the representative picks
+ * the vendors to combine (see `combineOffers`).
  */
 export function compareOffers(supply: Pick<Supply, 'lines' | 'orders' | 'offers'>): SupplyOption[] {
   const need = supplyNeed(supply);
@@ -530,7 +529,19 @@ export function compareOffers(supply: Pick<Supply, 'lines' | 'orders' | 'offers'
     const opt = finish('single', allocations, offers, need, o.vendorId);
     if (opt.complete) options.push(opt);
   }
-  // Combined: for each line take the cheapest offered stock first (spec matches before substitutes).
+  return options.sort((a, b) => a.total - b.total);
+}
+
+/**
+ * Combines the offers of the vendors the representative picked: for each line the cheapest of their stock is
+ * taken first (spec matches before substitutes), splitting quantities and never allocating any stock twice.
+ * Returns undefined when fewer than two of the picked vendors have an active offer.
+ */
+export function combineOffers(supply: Pick<Supply, 'lines' | 'orders' | 'offers'>, vendorIds: string[]): SupplyOption | undefined {
+  const need = supplyNeed(supply);
+  const needed = Object.entries(need).filter(([, q]) => q > 0);
+  const offers = supply.offers.filter((o) => o.status === 'active' && vendorIds.includes(o.vendorId));
+  if (!needed.length || new Set(offers.map((o) => o.vendorId)).size < 2) return undefined;
   const left = new Map<string, number>();
   for (const o of offers) for (const it of o.items) left.set(o.id + '|' + it.lineId, it.qty);
   const combined: Allocation[] = [];
@@ -549,10 +560,7 @@ export function compareOffers(supply: Pick<Supply, 'lines' | 'orders' | 'offers'
       combined.push({ lineId, vendorId: o.vendorId, offerId: o.id, qty: take, unitPrice: i.unitPrice, ...(i.substitute ? { substitute: i.substitute } : {}) });
     }
   }
-  const comb = finish('combined', combined, offers, need);
-  const sameAsSingle = comb.vendorIds.length === 1 && options.some((o) => o.vendorId === comb.vendorIds[0] && o.total === comb.total);
-  if (comb.allocations.length && !sameAsSingle) options.push(comb);
-  return options.sort((a, b) => Number(b.complete) - Number(a.complete) || a.total - b.total);
+  return finish('combined', combined, offers, need);
 }
 
 /**

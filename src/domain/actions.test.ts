@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DomainError, reduce, type Action, type BidDraft, type JobDraft } from './actions';
 import { seedState } from './seed';
 import { viewFor } from './view';
-import { addRating, billableMaterials, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
+import { addRating, billableMaterials, combineOffers, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
 import type { AppState, Artisan, Job } from './types';
 
 // Monday 2 Nov 2026, 09:00 local time.
@@ -330,7 +330,7 @@ describe('Allyfe Supply demo data', () => {
     s = as(s, 'v-mile3', { type: 'confirmPO', jobId: 'j-v2', poId: po2.id, confirmed: {} }, { type: 'collectRefusedPO', jobId: 'j-v5', poId: J(s, 'j-v5').supply!.orders[0].id });
     s = as(s, 'c-kenneth', { type: 'receivePO', jobId: 'j-v3', poId: J(s, 'j-v3').supply!.orders[0].id, received: {} }, { type: 'clientReviewSupply', jobId: 'j-v6', ok: true, note: '', override: true });
     expect(J(s, 'j-v3').status).toBe('ready');
-    s = as(s, 'r-ifeoma', { type: 'recommendPlan', jobId: 'j-v5', kind: 'single', vendorId: 'v-oilmill' }, { type: 'recommendPlan', jobId: 'j-v1', kind: 'combined' });
+    s = as(s, 'r-ifeoma', { type: 'recommendPlan', jobId: 'j-v5', kind: 'single', vendorId: 'v-oilmill' }, { type: 'recommendPlan', jobId: 'j-v1', kind: 'combined', vendorIds: ['v-mile3', 'v-oilmill'] });
     // Kenneth already paid for the refused fittings, so the new Oil Mill quotation needs only the difference.
     expect(J(s, 'j-v5').supply!.plan!.due).toBe(1700 + 85); // the difference plus the 5% fee on it
     expect(J(s, 'j-v6').supply!.orders[0].vendorId).toBe('v-mile3');
@@ -364,15 +364,18 @@ describe('combined quotation demo', () => {
     let s = seedState(T0);
     const sp = J(s, 'j-c1').supply!;
     expect(sp.status).toBe('sourcing');
-    const opts = compareOffers(sp);
-    // Neither vendor has everything, so the only complete option is the combination.
-    expect(opts.filter((o) => o.complete).map((o) => [o.kind, o.vendorIds.sort()])).toEqual([['combined', ['v-utako', 'v-wuse']]]);
+    // Neither vendor has everything, and nothing is combined automatically.
+    expect(compareOffers(sp)).toEqual([]);
+    // Halima ticks Wuse and Utako.
+    const combo = combineOffers(sp, ['v-wuse', 'v-utako'])!;
+    expect(combo.complete).toBe(true);
     const gas = sp.lines.find((l) => l.key === 'ac-gas')!.id;
-    expect(opts[0].allocations.filter((a) => a.lineId === gas).map((a) => [a.vendorId, a.qty])).toEqual([['v-wuse', 2], ['v-utako', 2]]);
+    expect(combo.allocations.filter((a) => a.lineId === gas).map((a) => [a.vendorId, a.qty])).toEqual([['v-wuse', 2], ['v-utako', 2]]);
     // Materials: Wuse 2×17,500 + 2×7,200 + 3×4,900 = 64,100; Utako 2×17,800 + 2×2,400 + 27,000 = 67,400.
-    expect(opts[0].materials).toBe(64100 + 67400);
+    expect(combo.materials).toBe(64100 + 67400);
 
-    s = as(s, 'r-halima', { type: 'recommendPlan', jobId: 'j-c1', kind: 'combined', deliveryFee: 4000 });
+    expect(() => as(s, 'r-halima', { type: 'recommendPlan', jobId: 'j-c1', kind: 'combined', deliveryFee: 4000 })).toThrow(/at least two vendors/);
+    s = as(s, 'r-halima', { type: 'recommendPlan', jobId: 'j-c1', kind: 'combined', vendorIds: ['v-wuse', 'v-utako'], deliveryFee: 4000 });
     const plan = J(s, 'j-c1').supply!.plan!;
     // 131,500 materials + 4,000 delivery + 40,000 workmanship = 175,500; + 5% = 8,775.
     expect(plan).toMatchObject({ kind: 'combined', total: 135500, allyfeFee: 8775, due: 184275 });
@@ -383,6 +386,25 @@ describe('combined quotation demo', () => {
     const w = viewFor(s, 'v-wuse').jobs.find((j) => j.id === 'j-c1')!.supply!;
     expect(w.orders.filter((o) => o.vendorId === 'v-wuse')).toHaveLength(1);
     expect(w.orders.filter((o) => o.vendorId !== 'v-wuse').every((o) => o.vendorId === '' && o.lines.every((l) => l.unitPrice === 0))).toBe(true);
+  });
+});
+
+describe('refusing a combined delivery', () => {
+  it('returns every vendor\'s goods and tells each vendor', () => {
+    at(T0);
+    let s = seedState(T0);
+    s = as(s, 'r-halima', { type: 'recommendPlan', jobId: 'j-c1', kind: 'combined', vendorIds: ['v-wuse', 'v-utako'], deliveryFee: 4000 });
+    s = as(s, 'c-tolu', { type: 'topUp', amount: 50000 }, { type: 'clientReviewSupply', jobId: 'j-c1', ok: true, note: '' });
+    const [w, u] = J(s, 'j-c1').supply!.orders;
+    s = as(s, 'v-wuse', { type: 'confirmPO', jobId: 'j-c1', poId: w.id, confirmed: {} });
+    s = as(s, 'v-utako', { type: 'confirmPO', jobId: 'j-c1', poId: u.id, confirmed: {} });
+    s = as(s, 'r-halima', { type: 'dispatchPO', jobId: 'j-c1', poId: w.id, waybill: 'Rider Musa' }, { type: 'dispatchPO', jobId: 'j-c1', poId: u.id, waybill: 'Rider Musa' });
+    s = as(s, 'c-tolu', { type: 'refusePO', jobId: 'j-c1', poId: w.id, reason: 'Poor quality or substandard', note: '' });
+    expect(J(s, 'j-c1').supply!.orders.map((o) => o.status)).toEqual(['refused', 'refused']);
+    for (const v of ['v-wuse', 'v-utako']) expect(s.alerts[v][0].text).toMatch(/did NOT accept the combined delivery .* Allyfe's rider will return them/);
+    s = as(s, 'v-wuse', { type: 'collectRefusedPO', jobId: 'j-c1', poId: w.id });
+    s = as(s, 'v-utako', { type: 'collectRefusedPO', jobId: 'j-c1', poId: u.id });
+    expect(J(s, 'j-c1').supply!.orders.every((o) => o.refusal?.pickedUpAt)).toBe(true);
   });
 });
 
@@ -403,22 +425,32 @@ describe('activity each person sees', () => {
 });
 
 describe('Allyfe Supply rules', () => {
-  it('compares a complete supplier with a cheaper combination, never allocating stock twice', () => {
+  it('combines only the vendors the representative picks, never allocating stock twice', () => {
     let { s, job } = awarded();
     s = offerAll(s, job.id, 'v-oilmill', {}, 1000); // full, at budget
     // Mile 3: only the shower mixer, cheaper, and only 1 of the 2 PTFE rolls.
     const j = J(s, job.id);
     s = as(s, 'v-mile3', { type: 'submitOffer', jobId: job.id, deliveryFee: 500, deliveryDays: 1, note: '', items: [{ lineId: lineOf(j, 'pl-shower').id, qty: 1, unitPrice: 22000 }, { lineId: lineOf(j, 'pl-ptfe').id, qty: 1, unitPrice: 250 }] });
     const opts = compareOffers(J(s, job.id).supply!);
-    const single = opts.find((o) => o.kind === 'single')!;
-    const combined = opts.find((o) => o.kind === 'combined')!;
+    expect(opts.map((o) => o.kind)).toEqual(['single']); // no automatic combination
+    const single = opts[0];
+    const combined = combineOffers(J(s, job.id).supply!, ['v-oilmill', 'v-mile3'])!;
     expect(single).toMatchObject({ vendorId: 'v-oilmill', total: 28100, complete: true });
     // Shower and 1 PTFE from Mile 3; the second PTFE and the sealant from Oil Mill.
     expect(combined.total).toBe(22000 + 250 + 300 + 2500); // vendors charge no delivery; Allyfe adds its own fee
     expect(combined.complete).toBe(true);
     const ptfe = combined.allocations.filter((a) => a.lineId === lineOf(J(s, job.id), 'pl-ptfe').id);
     expect(ptfe.map((a) => [a.vendorId, a.qty])).toEqual([['v-mile3', 1], ['v-oilmill', 1]]);
-    expect(opts[0].kind).toBe('combined'); // cheapest complete option first
+    expect(combined.total).toBeLessThan(single.total);
+  });
+
+  it('refuses a combination with a vendor who would supply nothing, or with only one vendor', () => {
+    let { s, job } = awarded();
+    s = offerAll(s, job.id, 'v-oilmill');
+    // Mile 3 offers only a dearer shower mixer, so Oil Mill covers everything more cheaply.
+    s = as(s, 'v-mile3', { type: 'submitOffer', jobId: job.id, deliveryDays: 1, note: '', items: [{ lineId: lineOf(J(s, job.id), 'pl-shower').id, qty: 1, unitPrice: 30000 }] });
+    expect(() => as(s, 'r-ifeoma', { type: 'recommendPlan', jobId: job.id, kind: 'combined', vendorIds: ['v-oilmill', 'v-mile3'] })).toThrow(/Mile 3 Building Supplies is not needed/);
+    expect(() => as(s, 'r-ifeoma', { type: 'recommendPlan', jobId: job.id, kind: 'combined', vendorIds: ['v-oilmill'] })).toThrow(/at least two vendors/);
   });
 
   it('is not first-come, first-served: the rep can pick a later, better offer', () => {

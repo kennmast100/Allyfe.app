@@ -7,7 +7,8 @@ import { useState } from 'react';
 import { Avatar, Icon } from '../components/art';
 import { BackBar, Empty, Notice, TopBar, dayLabel, timeAgo } from '../components/ui';
 import { vendorServes } from '../domain/actions';
-import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, clientFeePercent, compareOffers, formatNaira, fullAddress, planDue, poTotal, serviceName, supplyFunds, supplyNeed } from '../domain/rules';
+import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, clientFeePercent, combineOffers, compareOffers, formatNaira, fullAddress, planDue, poTotal, serviceName, supplyFunds, supplyNeed } from '../domain/rules';
+import type { SupplyOption } from '../domain/rules';
 import { repQueue, vendorQueue, vendorRecord } from '../domain/view';
 import type { Job, PurchaseOrder, Rep, Supply, SupplyOffer, Vendor } from '../domain/types';
 import { useApp } from '../store/store';
@@ -260,6 +261,8 @@ function ReceiveOrder({ job, order }: { job: Job; order: PurchaseOrder }) {
   const [got, setGot] = useState<Record<string, string>>(() => Object.fromEntries(order.lines.map((l) => [l.lineId, String(l.confirmed ?? l.qty)])));
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
+  // Other vendors' goods from the same combined order that are on the way: they go back together.
+  const together = (job.supply?.orders ?? []).filter((x) => x.id !== order.id && x.at === order.at && x.status === 'dispatched');
   if (mode === 'idle')
     return (
       <div className="row mt10">
@@ -300,8 +303,13 @@ function ReceiveOrder({ job, order }: { job: Job; order: PurchaseOrder }) {
     );
   return (
     <div className="card reject-box mt10">
-      <b className="t14">Refuse this delivery</b>
-      <p className="small m0">The vendor is not paid and takes the goods back (vendor contract); Allyfe returns them. Your representative sources the right items; the money you paid covers them.</p>
+      <b className="t14">{together.length ? 'Refuse this combined delivery' : 'Refuse this delivery'}</b>
+      <p className="small m0">
+        {together.length
+          ? `This is a combined order: ${together.map((x) => x.ref).join(' and ')} ${together.length > 1 ? 'are' : 'is'} refused with it, and every vendor is told their goods are being returned. `
+          : ''}
+        The {together.length ? 'vendors are' : 'vendor is'} not paid and {together.length ? 'take' : 'takes'} the goods back (vendor contract); Allyfe returns them. Your representative sources the right items; the money you paid covers them.
+      </p>
       <label className="f" htmlFor={'rr-' + order.id}>
         What's wrong?
       </label>
@@ -312,8 +320,8 @@ function ReceiveOrder({ job, order }: { job: Job; order: PurchaseOrder }) {
         ))}
       </select>
       <textarea className="mt8" placeholder="Details (required for “Other”)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
-      <button className="btn concern mt8" disabled={!reason} onClick={() => dispatch({ type: 'refusePO', jobId: job.id, poId: order.id, reason, note }, 'Refused. The vendor has been told to collect it.') && setMode('idle')}>
-        Refuse and notify vendor
+      <button className="btn concern mt8" disabled={!reason} onClick={() => dispatch({ type: 'refusePO', jobId: job.id, poId: order.id, reason, note }, together.length ? 'Refused. Every vendor in the combined order has been told their goods are coming back.' : 'Refused. The vendor has been told to collect it.') && setMode('idle')}>
+        {together.length ? 'Refuse and notify all vendors' : 'Refuse and notify vendor'}
       </button>
       <button className="link small mt8" onClick={() => setMode('idle')}>
         Cancel
@@ -425,9 +433,6 @@ export function SupplyPanel({ job, viewer }: { job: Job; viewer: 'client' | 'art
                   {waitingArtisan ? (p.due > 0 ? `Approve substitute myself and pay ${formatNaira(p.due)}` : 'Approve substitute myself') : p.due > 0 ? `Pay ${formatNaira(p.due)}` : 'Approve'}
                 </button>
               )}
-              <button className="btn secondary" onClick={() => dispatch({ type: 'clientReviewSupply', jobId: job.id, ok: false, note: '' }, 'Declined. Your representative will look for another option.')}>
-                Ask for another option
-              </button>
             </div>
           )}
           {!artisanTurn && !clientTurn && (
@@ -789,6 +794,29 @@ function OfferForm({ job, existing }: { job: Job; existing?: SupplyOffer }) {
   return (
     <>
       <h3>{existing ? 'Update your offer' : 'Send your offer'}</h3>
+      {!mode && (
+        <>
+          <p className="small m0 mb8">
+            Materials needed ({open.length} item{open.length > 1 ? 's' : ''}). Check your stock first:
+          </p>
+          <div className="card mb8">
+            <div className="quote">
+              {open.map((l) => (
+                <div className="q-row" key={l.id}>
+                  <span>
+                    {l.name}
+                    {l.spec && <small>Spec: {l.spec}</small>}
+                  </span>
+                  <b className="nowrap">
+                    {need[l.id]} {l.unit}
+                    {need[l.id] > 1 ? 's' : ''}
+                  </b>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
       <p className="small m0 mb8">Do you have everything on this list in stock?</p>
       <div className="supply-choice" role="radiogroup" aria-label="How much can you supply?">
         <button role="radio" aria-checked={mode === 'all'} className={'card' + (mode === 'all' ? ' on' : '')} onClick={() => pick('all')}>
@@ -1109,6 +1137,12 @@ export function RepRequest({ job: j }: { job: Job }) {
   const held = Math.max(0, supplyFunds(j));
   const [delivery, setDelivery] = useState('');
   const deliveryFee = Number(delivery.replace(/\D/g, '')) || 0;
+  // The vendors the representative ticks to combine. Nothing is combined automatically.
+  const [picked, setPicked] = useState<string[]>([]);
+  const offerVendors = [...new Set(offers.map((o) => o.vendorId))];
+  const pickedLive = picked.filter((v) => offerVendors.includes(v));
+  const combo = pickedLive.length >= 2 ? combineOffers(sp, pickedLive) : undefined;
+  const unused = combo ? pickedLive.filter((v) => !combo.vendorIds.includes(v)) : [];
   const vendorThreads = [...new Set([...sp.offers.map((o) => o.vendorId), ...sp.orders.map((o) => o.vendorId), ...sp.messages.filter((m) => m.thread !== 'client').map((m) => m.thread)])];
   return (
     <>
@@ -1166,10 +1200,10 @@ export function RepRequest({ job: j }: { job: Job }) {
               <OfferCard key={o.id} supply={sp} offer={o} />
             ))}
           </div>
-          {options.length > 0 && (
+          {offers.length > 0 && (
             <>
               <h3>Pick the best vendor</h3>
-              <p className="small m0 mb8">One vendor for everything is compared with the cheapest combination of vendors. Nothing is allocated twice. The client sees the total and pays; they never deal with the vendor.</p>
+              <p className="small m0 mb8">Send one vendor's complete supply, or tick the vendors you want to combine. Nothing is allocated twice. The client sees the total and pays; they never deal with the vendor.</p>
               <div className="card inset mb8">
                 <label className="f mt0" htmlFor="rdel">
                   Delivery fee (Allyfe pickup and delivery to site)
@@ -1177,39 +1211,81 @@ export function RepRequest({ job: j }: { job: Job }) {
                 <input id="rdel" type="text" inputMode="numeric" placeholder="₦ 0 if free" value={delivery} onChange={(e) => setDelivery(e.target.value)} />
                 <span className="small">Covers collecting from every vendor in the option you pick and delivering to {fullAddress(j)}.</span>
               </div>
-              <div className="list">
-                {options.map((o, i) => (
-                  <div className={'card option-card' + (i === 0 ? ' best' : '')} key={o.kind + (o.vendorId ?? '')}>
-                    <div className="between">
-                      <b className="t14">{o.kind === 'single' ? `Complete supply · ${state.users[o.vendorId!]?.name}` : `Combined · ${o.vendorIds.map((v) => state.users[v]?.name).join(' + ')}`}</b>
-                      {i === 0 && <span className="tag good xs">Best value</span>}
-                    </div>
-                    <div className="money mt6">
-                      <div>
-                        <span>Materials</span>
-                        <b>{formatNaira(o.materials)}</b>
+              {options.length > 0 && (
+                <div className="list">
+                  {options.map((o, i) => (
+                    <div className={'card option-card' + (i === 0 ? ' best' : '')} key={o.vendorId}>
+                      <div className="between">
+                        <b className="t14">Complete supply · {state.users[o.vendorId!]?.name}</b>
+                        {i === 0 && <span className="tag good xs">Lowest single vendor</span>}
                       </div>
-                      <div>
-                        <span>Delivery by Allyfe ({o.vendorIds.length} pickup{o.vendorIds.length > 1 ? 's' : ''})</span>
-                        <b>{formatNaira(deliveryFee)}</b>
-                      </div>
-                      <div className="tot">
-                        <span>Total</span>
-                        <span>{formatNaira(o.materials + deliveryFee)}</span>
-                      </div>
+                      <OptionMoney j={j} o={o} deliveryFee={deliveryFee} />
+                      <button className="btn primary sm mt8" onClick={() => dispatch({ type: 'recommendPlan', jobId: j.id, kind: 'single', vendorId: o.vendorId, deliveryFee }, o.substitutions ? 'Sent to the artisan to check the substitute.' : 'Quotation sent to the client.')}>
+                        Send this quotation to the client
+                      </button>
                     </div>
-                    <div className="small mt6">
-                      Client pays {formatNaira(planDue(j, o.materials + deliveryFee))}
-                      {j.escrow < (j.serviceFee ?? 0) ? ' (with workmanship)' : ''}
-                      {o.substitutions ? ` · ${o.substitutions} substitute${o.substitutions > 1 ? 's' : ''} for the artisan to check` : ''}
-                      {!o.complete ? ` · partial: ${o.uncovered.length} item${o.uncovered.length > 1 ? 's' : ''} stay in sourcing` : ''}
-                    </div>
-                    <button className="btn primary sm mt8" onClick={() => dispatch({ type: 'recommendPlan', jobId: j.id, kind: o.kind, vendorId: o.vendorId, deliveryFee }, o.substitutions ? 'Sent to the artisan to check the substitute.' : 'Quotation sent to the client.')}>
-                      Send this quotation to the client
-                    </button>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
+              {!options.length && <p className="small m0 mb8">No single vendor has the whole list. Combine vendors below.</p>}
+              {offerVendors.length >= 2 && (
+                <div className="card option-card mt10">
+                  <b className="t14">Combine vendors</b>
+                  <p className="small m0 mb8">Tick the vendors you want to combine. For each item, the cheapest stock among the vendors you ticked is used.</p>
+                  {offerVendors.map((vid) => {
+                    const of = offers.find((o) => o.vendorId === vid)!;
+                    return (
+                      <label className="check m0 mb6" key={vid}>
+                        <input type="checkbox" checked={picked.includes(vid)} onChange={(e) => setPicked(e.target.checked ? [...picked, vid] : picked.filter((x) => x !== vid))} />
+                        <span>
+                          <b className="ink">{state.users[vid]?.name}</b> · {of.items.length === sp.lines.length ? 'full offer' : `${of.items.length} of ${sp.lines.length} items`}
+                        </span>
+                      </label>
+                    );
+                  })}
+                  {pickedLive.length < 2 && <p className="small m0 mt6">Tick at least two vendors to see the combined quotation.</p>}
+                  {combo && (
+                    <>
+                      <div className="quote mt8">
+                        {combo.vendorIds.map((vid) => (
+                          <div key={vid}>
+                            <div className="q-row sub">
+                              <b>{state.users[vid]?.name}</b>
+                              <span />
+                            </div>
+                            {combo.allocations
+                              .filter((a) => a.vendorId === vid)
+                              .map((a) => {
+                                const l = sp.lines.find((x) => x.id === a.lineId)!;
+                                return (
+                                  <div className="q-row" key={a.lineId + a.offerId}>
+                                    <span>
+                                      {a.substitute ? `${a.substitute} (instead of ${l.name})` : l.name}
+                                      <small>
+                                        {a.qty} × {formatNaira(a.unitPrice)}
+                                      </small>
+                                    </span>
+                                    <b>{formatNaira(a.qty * a.unitPrice)}</b>
+                                  </div>
+                                );
+                              })}
+                          </div>
+                        ))}
+                      </div>
+                      <OptionMoney j={j} o={combo} deliveryFee={deliveryFee} />
+                      {unused.length > 0 ? (
+                        <Notice>
+                          {unused.map((v) => state.users[v]?.name).join(' and ')} {unused.length > 1 ? 'are' : 'is'} not needed: the other vendors you ticked cover {unused.length > 1 ? 'their' : 'its'} items more cheaply. Untick {unused.length > 1 ? 'them' : 'it'} to send.
+                        </Notice>
+                      ) : (
+                        <button className="btn primary sm mt8" onClick={() => dispatch({ type: 'recommendPlan', jobId: j.id, kind: 'combined', vendorIds: combo.vendorIds, deliveryFee }, combo.substitutions ? 'Sent to the artisan to check the substitute.' : 'Combined quotation sent to the client.')}>
+                          Send this combined quotation to the client
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </>
           )}
         </>
@@ -1257,6 +1333,34 @@ export function RepRequest({ job: j }: { job: Job }) {
       <button className="btn secondary mt8" onClick={() => go({ name: 'vendors' })}>
         Vendor records
       </button>
+    </>
+  );
+}
+
+/** Materials, Allyfe delivery and what the client would pay for one sourcing option. */
+function OptionMoney({ j, o, deliveryFee }: { j: Job; o: SupplyOption; deliveryFee: number }) {
+  return (
+    <>
+      <div className="money mt6">
+        <div>
+          <span>Materials</span>
+          <b>{formatNaira(o.materials)}</b>
+        </div>
+        <div>
+          <span>Delivery by Allyfe ({o.vendorIds.length} pickup{o.vendorIds.length > 1 ? 's' : ''})</span>
+          <b>{formatNaira(deliveryFee)}</b>
+        </div>
+        <div className="tot">
+          <span>Total</span>
+          <span>{formatNaira(o.materials + deliveryFee)}</span>
+        </div>
+      </div>
+      <div className="small mt6">
+        Client pays {formatNaira(planDue(j, o.materials + deliveryFee))}
+        {j.escrow < (j.serviceFee ?? 0) ? ' (with workmanship)' : ''}
+        {o.substitutions ? ` · ${o.substitutions} substitute${o.substitutions > 1 ? 's' : ''} for the artisan to check` : ''}
+        {!o.complete ? ` · partial: ${o.uncovered.length} item${o.uncovered.length > 1 ? 's' : ''} stay in sourcing` : ''}
+      </div>
     </>
   );
 }
