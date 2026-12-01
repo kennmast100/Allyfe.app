@@ -891,7 +891,10 @@ export function ClientJob({ job: j }: { job: Job }) {
       focus = (
         <div className="focus">
           <h4>{dayCame ? `${af} is due today` : `${af} comes on ${dayLabel(j.scheduledDay!)}`}</h4>
-          <p>The materials are at your home. You'll get an alert when {af} taps Work started.</p>
+          <p>
+            {j.supply || j.deliveredMaterials.length ? 'The materials are at your home. ' : 'No materials to buy, so the job is ready. '}
+            You'll get an alert when {af} taps Work started.
+          </p>
           {dayCame ? (
             <button className="btn concern" onClick={() => confirm(`Report that ${af} didn't show up? They will get a 1★ rating for this job.`) && dispatch({ type: 'reportNoShow', jobId: j.id })}>
               {af} didn't show up

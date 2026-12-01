@@ -78,7 +78,7 @@ export function ArtisanHome() {
           </span>
           <span>
             <b>Today: {j.title}</b>
-            <small>Materials are at the client's home. Tap to start work.</small>
+            <small>{j.supply || j.deliveredMaterials.length ? "Materials are at the client's home. " : ''}Tap to start work.</small>
           </span>
           <Icon name="chev" size={14} />
         </button>
@@ -365,7 +365,7 @@ export function ArtisanJob({ job: j }: { job: Job }) {
         </div>
       ) : (
         <div className="focus">
-          <h4>Materials are at the client's home</h4>
+          <h4>{j.supply || j.deliveredMaterials.length ? "Materials are at the client's home" : 'Ready to start: no materials to buy'}</h4>
           <p>
             Your start day is <b>{dayLabel(j.scheduledDay!)}</b>. The Work started button appears that day. Address: {j.addr}.
           </p>
@@ -654,7 +654,7 @@ export function Applied({ jobId }: { jobId: string }) {
       <h2>{accepted ? 'You got the job!' : b.status === 'declined' ? 'Not this time' : 'Bid sent'}</h2>
       <p className="sub">
         {accepted
-          ? `${firstName(client.name)} accepted your bid and paid into Allyfe. A vendor will deliver the materials.`
+          ? `${firstName(client.name)} accepted your bid and paid into Allyfe. ${j.supply ? 'Allyfe Supply is getting the materials.' : `No materials to buy: you start on ${dayLabel(j.scheduledDay!)}.`}`
           : b.status === 'declined'
             ? `${firstName(client.name)} chose another artisan. Keep your rating high and keep bidding.`
             : `${firstName(client.name)} will compare your quotation, rating and day with other bids. We'll alert you when they decide.`}

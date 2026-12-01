@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DomainError, reduce, type Action, type BidDraft, type JobDraft } from './actions';
 import { seedState } from './seed';
 import { viewFor } from './view';
-import { addRating, billableMaterials, combineOffers, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
+import { addRating, billableMaterials, combineOffers, journeyIndex, journeySteps, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
 import type { AppState, Artisan, Job } from './types';
 
 // Monday 2 Nov 2026, 09:00 local time.
@@ -798,6 +798,12 @@ describe('cleaners', () => {
     const j = J(s, job.id);
     expect(j.supply).toBeUndefined();
     expect(j.status).toBe('ready');
+    // Straight from the accepted (paid) workmanship to Work started: no vendor or materials steps.
+    const steps = journeySteps(j).map((x) => x.key);
+    expect(steps).not.toContain('vendor');
+    expect(steps).not.toContain('delivered');
+    expect(steps[journeyIndex(j)]).toBe('started');
+    expect(steps[journeyIndex(j) - 1]).toBe('accepted');
     expect(s.alerts['v-glass']?.some((a) => a.jobId === job.id) ?? false).toBe(false);
     expect(s.alerts['r-ifeoma']?.some((a) => a.jobId === job.id) ?? false).toBe(false);
   });

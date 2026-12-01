@@ -97,7 +97,7 @@ function StartDayPopup() {
           <br />
           {dayLabel(j.scheduledDay!)} · {j.addr}
           <br />
-          The materials are at the client's home.
+          {j.supply || j.deliveredMaterials.length ? "The materials are at the client's home." : 'No materials needed.'}
         </p>
         <button
           className="btn primary"

@@ -461,8 +461,10 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       } else {
         j.supply = undefined;
         j.status = 'ready';
-        log(j, 'All materials already at the client’s home', 'Allyfe');
-        alert(b.artisanId, `${c.name} accepted your bid for “${j.title}”. Materials are already on site. Start on ${b.day}. Address: ${j.addr}.`, j.id);
+        // No materials to buy: straight from the paid workmanship to the start day.
+        const onSite = j.deliveredMaterials.length > 0;
+        log(j, onSite ? 'All materials already at the client’s home · ready to start' : 'No materials to buy · ready to start', 'Allyfe');
+        alert(b.artisanId, `${c.name} accepted your quotation for “${j.title}” and paid the workmanship into Allyfe. ${onSite ? 'Materials are already on site. ' : ''}Start on ${b.day}. Address: ${j.addr}.`, j.id);
       }
       break;
     }

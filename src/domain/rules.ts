@@ -391,14 +391,25 @@ export const CLOSED_STATUSES: Job['status'][] = ['completed', 'not_as_described'
 
 /** The shared project journey both client and artisan see. */
 export type JourneyStep = { key: string; label: string };
-export function journeySteps(job: Pick<Job, 'tier'>): JourneyStep[] {
+/**
+ * Whether this job goes through Allyfe Supply. Once a quotation is accepted, only jobs with materials to buy
+ * do; before that, every trade except the workmanship-only ones might.
+ */
+export const usesSupply = (job: Pick<Job, 'status' | 'supply' | 'category'>) => (job.status === 'open' ? !workmanshipOnly(job.category) : !!job.supply);
+
+export function journeySteps(job: Pick<Job, 'tier' | 'status' | 'supply' | 'category'>): JourneyStep[] {
+  const supply = usesSupply(job);
   return [
     { key: 'posted', label: 'Job posted' },
     { key: 'bids', label: 'Bids received' },
-    { key: 'accepted', label: 'Quotation accepted' },
-    { key: 'vendor', label: 'Market vendors pricing materials' },
-    { key: 'paid', label: 'Paid for materials and workmanship' },
-    { key: 'delivered', label: 'Materials delivered' },
+    { key: 'accepted', label: supply ? 'Quotation accepted' : 'Quotation accepted · workmanship paid' },
+    ...(supply
+      ? [
+          { key: 'vendor', label: 'Market vendors pricing materials' },
+          { key: 'paid', label: 'Paid for materials and workmanship' },
+          { key: 'delivered', label: 'Materials delivered' },
+        ]
+      : []),
     { key: 'started', label: 'Work started' },
     { key: 'finished', label: 'Work finished' },
     ...(job.tier === 'Premium' ? [{ key: 'supervisor', label: 'Supervisor approved' }] : []),
