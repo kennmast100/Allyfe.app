@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Avatar, Icon, Picture } from '../components/art';
-import { BackBar, Calendar, Empty, Journey, MediaInput, Notice, PersonRow, SimButton, StatusTag, TopBar, dayLabel, timeAgo } from '../components/ui';
+import { BackBar, Calendar, Empty, Journey, MapLink, MediaInput, Notice, PersonRow, SimButton, StatusTag, TopBar, dayLabel, timeAgo } from '../components/ui';
 import { VERIFICATION_ITEMS } from '../domain/actions';
 import {
   CLOSED_STATUSES,
@@ -14,6 +14,7 @@ import {
   formatNaira,
   isOnOrAfterDay,
   misdescribedSplit,
+  workmanshipOnly,
   rankArtisans,
   serviceName,
 } from '../domain/rules';
@@ -353,13 +354,14 @@ export function ArtisanJob({ job: j }: { job: Job }) {
           <p>
             Go to {j.addr}. Check the job against {cf}'s description and photos, then tap <b>Work started</b>.
           </p>
+          <MapLink geo={j.geo} />
           <button className="btn primary" onClick={() => dispatch({ type: 'startWork', jobId: j.id }, `${cf} has been told you started.`)}>
             Work started
           </button>
-          <button className="btn concern" onClick={() => confirm(`Mark this job not as described? You'll get ${formatNaira(half)} for the visit and the job ends.`) && dispatch({ type: 'flagMisdescribed', jobId: j.id })}>
+          <button className="btn concern" onClick={() => confirm(`Mark this job not as described? The job ends. Allyfe holds ${formatNaira(half)} for your visit until an admin checks it.`) && dispatch({ type: 'flagMisdescribed', jobId: j.id })}>
             Job is not as described
           </button>
-          <p className="small">Not as described pays you {formatNaira(half)} (10% of your fee) for the visit.</p>
+          <p className="small">Not as described: an Allyfe admin checks the job, then releases {formatNaira(half)} (10% of your fee) to you for the visit.</p>
         </div>
       ) : (
         <div className="focus">
@@ -407,8 +409,22 @@ export function ArtisanJob({ job: j }: { job: Job }) {
     case 'not_as_described':
       focus = (
         <div className="focus bad">
-          <h4>Visit paid</h4>
-          <p>{formatNaira(half)} (10% of your fee) is in your wallet for the visit.</p>
+          {j.misdescribed?.decided ? (
+            <>
+              <h4>{j.misdescribed.decided.outcome === 'artisan' ? 'Visit paid' : 'Visit fee not released'}</h4>
+              <p>
+                {j.misdescribed.decided.outcome === 'artisan'
+                  ? `An Allyfe admin released ${formatNaira(j.misdescribed.fee)} (10% of your fee) to your wallet for the visit.`
+                  : `An Allyfe admin returned the ${formatNaira(j.misdescribed.fee)} visit fee to the client.`}{' '}
+                Reason: “{j.misdescribed.decided.note}”
+              </p>
+            </>
+          ) : (
+            <>
+              <h4>Waiting for an Allyfe admin</h4>
+              <p>Allyfe holds {formatNaira(j.misdescribed?.fee ?? half)} (10% of your fee) for your visit. An admin checks the job against the client's description and photos, then releases it to you.</p>
+            </>
+          )}
         </div>
       );
       break;
@@ -464,15 +480,24 @@ export function QuoteForm({ jobId }: { jobId: string }) {
   const setQty = (i: number, qty: number) => setLines(qty <= 0 ? lines.filter((_, k) => k !== i) : lines.map((x, k) => (k === i ? { ...x, qty } : x)));
   const { billable, covered } = billableMaterials(lines, j.deliveredMaterials);
   const serviceFee = num(fee);
+  const noMaterials = workmanshipOnly(j.category);
 
   return (
     <>
       <BackBar label="Job" />
       <h2>Your quotation</h2>
       <p className="sub">
-        {j.title}. List the materials and quantities you need with their spec, then set your workmanship. Market vendors add today's prices for the materials, so you don't price them.
+        {noMaterials
+          ? `${j.title}. Set your workmanship for the whole job, including your cleaning supplies.`
+          : `${j.title}. List the materials and quantities you need with their spec, then set your workmanship. Market vendors add today's prices for the materials, so you don't price them.`}
       </p>
 
+      {noMaterials ? (
+        <Notice tone="info" icon="i">
+          <b>Workmanship only.</b> {serviceName(j.category)} jobs have no materials list: you bring your own supplies and include them in your fee. No vendors or representative are involved.
+        </Notice>
+      ) : (
+      <>
       <h3>Materials</h3>
       <div className="card">
         <label className="f mt0" htmlFor="mpick">
@@ -563,6 +588,9 @@ export function QuoteForm({ jobId }: { jobId: string }) {
         </Notice>
       )}
 
+      </>
+      )}
+
       <h3>
         Workmanship (your service fee)
         <span className={'tag xs tier-' + j.tier.toLowerCase()}>
@@ -586,10 +614,10 @@ export function QuoteForm({ jobId }: { jobId: string }) {
       <textarea id="qmsg" placeholder="What's included, how long it will take, anything the client should prepare…" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={600} />
 
       <div className="card money mt14">
-        <div>
+        {!noMaterials && <div>
           <span>Materials</span>
           <span className="small">{billable.length ? `${billable.length} item${billable.length > 1 ? 's' : ''} · priced by market vendors` : 'none to buy'}</span>
-        </div>
+        </div>}
         <div className="tot">
           <span>Workmanship ({j.tier} job)</span>
           <span>{formatNaira(serviceFee)}</span>
@@ -759,7 +787,7 @@ export function ProfileEdit() {
 /* ---------------- Verification (artisan, vendor) ---------------- */
 export function Verify() {
   const { user, dispatch } = useApp();
-  if (!user || user.role === 'client' || user.role === 'rep') return null;
+  if (!user || user.role === 'client' || user.role === 'rep' || user.role === 'admin') return null;
   const v = user.verification;
   const items = VERIFICATION_ITEMS[user.role];
   const locked = v.status === 'review' || v.status === 'verified';

@@ -1,4 +1,4 @@
-import type { AppState, Artisan, Category, Client, Job, Post, QuoteLine, Rep, User, Vendor } from './types';
+import type { Admin, AppState, Artisan, Category, Client, Job, Post, QuoteLine, Rep, User, Vendor } from './types';
 import { MATERIALS, dayKey, earliestWorkDay } from './rules';
 import { reduce, type Action } from './actions';
 
@@ -78,8 +78,12 @@ export function seedState(now = Date.now()): AppState {
     { id: 'r-halima', role: 'rep', city: 'Abuja', name: 'Halima Yusuf', phone: '0803 000 2808', area: 'Wuse, Abuja', bank: '', markets: ['Wuse Market', 'Utako Market', 'Dei-Dei Building Materials Market', 'Garki Market'], rating: 4.6, ratingCount: 14, avatar: { bg: '#E8ECF3', skin: '#5A3420', hair: 'wrap', shirt: '#7C3AED' } },
     { id: 'r-ifeoma', role: 'rep', city: 'Port Harcourt', name: 'Ifeoma Briggs', phone: '0803 000 1818', area: 'Mile 3, Port Harcourt', bank: '', markets: ['Mile 3 Market', 'Oil Mill Market', 'Rumuokoro Market'], rating: 4.7, ratingCount: 9, avatar: { bg: '#FEF3C7', skin: '#6B3F22', hair: 'long', shirt: '#F59E0B' } },
   ];
+  // Allyfe staff: settles disputes such as the visit fee on a job marked not as described.
+  const admins: Admin[] = [
+    { id: 'allyfe-admin', role: 'admin', city: 'Port Harcourt', name: 'Nnamdi Eze (Allyfe admin)', phone: '0803 000 0001', area: 'Allyfe office, GRA Phase 2', bank: '', avatar: { bg: '#DCFCE7', skin: '#5A3420', hair: 'short', shirt: '#0F766E' } },
+  ];
   const users: Record<string, User> = {};
-  [...clients, ...artisans, ...vendors, ...reps].forEach((u) => (users[u.id] = u));
+  [...clients, ...artisans, ...vendors, ...reps, ...admins].forEach((u) => (users[u.id] = u));
 
   const day = (offset: number) => {
     const d = new Date(earliestWorkDay(now) + 'T12:00:00');
@@ -335,6 +339,13 @@ export function seedState(now = Date.now()): AppState {
   say('v-utako', 'j-c1', 'v-utako', 'Done ma, offer sent. Ready for pickup today.', a3 + 4 * H + 5 * 60000);
   say('c-tolu', 'j-c1', 'client', 'Hello Halima, any update on the AC parts?', a3 + 5 * H);
 
+  // NOT AS DESCRIBED (live): a cleaner found far more work than described. The 10% visit fee waits for the admin.
+  awarded({
+    id: 'j-nd1', clientId: 'c-ada', addr: '9 Ezimgbu Link Road, GRA Phase 2', artisanId: 'a-joy', title: 'Clean a 2-bedroom flat', category: 'Cleaner', tier: 'Basic', dayOffset: 1, at: now - 2 * D, media: ['room'], fee: 25000, lines: [],
+    desc: 'Regular cleaning of a 2-bedroom flat: sweep and mop, dust, clean the kitchen and both bathrooms. Nothing heavy.',
+  });
+  play('a-joy', { type: 'flagMisdescribed', jobId: 'j-nd1' }, now - 3 * H);
+
   // Wallets: clients start from friendly round numbers, with one top-up covering what they paid above.
   for (const [id, start] of Object.entries(START)) {
     const spent = BIG - s.wallets[id];
@@ -373,4 +384,6 @@ export const DEMO_ACCOUNTS: { id: string; note: string }[] = [
   { id: 'a-chinedu', note: 'Woodworker · former apprentice of Emeka' },
   { id: 'a-david', note: 'Plumber · ★ 4.5' },
   { id: 'a-grace', note: 'Electrician · verification not finished' },
+  { id: 'allyfe-admin', note: 'Allyfe admin · decide the visit fee on a job marked not as described' },
+  { id: 'a-joy', note: 'Cleaner · workmanship-only quotes; waiting for the admin on a visit fee' },
 ];

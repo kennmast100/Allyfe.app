@@ -18,7 +18,7 @@ const hiddenBid = (b: Bid): Bid => ({ id: b.id, artisanId: '', lines: [], servic
 
 /** A finished, rated job reduced to what a public review needs. */
 const reviewStub = (j: Job): Job => ({
-  id: j.id, ref: j.ref, clientId: j.clientId, city: j.city, title: j.title, desc: '', addr: '', category: j.category, tier: j.tier,
+  id: j.id, ref: j.ref, clientId: j.clientId, city: j.city, title: j.title, desc: '', addr: '', geo: undefined, category: j.category, tier: j.tier,
   preferredDays: [], media: [], status: j.status, bids: [], artisanId: j.artisanId, escrow: 0, deliveredMaterials: [], noShows: [],
   history: [], rating: j.rating, createdAt: j.createdAt,
 });
@@ -91,7 +91,7 @@ export function viewFor(state: AppState, userId: string | null): AppState {
       const canSee = j.status === 'open' && j.city === me.city && (j.invitedArtisanId ? j.invitedArtisanId === me.id : me.categories.includes(j.category));
       if (bidOn || canSee) {
         // A job they might take or have bid on: the work, but not the address, other bids or the money trail.
-        jobs.push({ ...j, addr: '', bids: j.bids.map((b) => (b.artisanId === me.id ? b : hiddenBid(b))), history: j.history.slice(0, 1), escrow: 0, supply: undefined });
+        jobs.push({ ...j, addr: '', geo: undefined, bids: j.bids.map((b) => (b.artisanId === me.id ? b : hiddenBid(b))), history: j.history.slice(0, 1), escrow: 0, supply: undefined });
         continue;
       }
     }
@@ -103,7 +103,7 @@ export function viewFor(state: AppState, userId: string | null): AppState {
         jobs.push({
           ...j, desc: '', media: [], bids: [], history: [], escrow: 0, deliveredMaterials: [], serviceFee: undefined,
           // Allyfe collects from the vendor and delivers, so vendors never get the client's address.
-          addr: '',
+          addr: '', geo: undefined,
           // Other vendors' orders stay in (so quantities already ordered aren't shown as still needed) but without who, prices or delivery details.
           supply: {
             ...sp,
@@ -118,6 +118,13 @@ export function viewFor(state: AppState, userId: string | null): AppState {
         if (sp.repId) phoneOk.add(sp.repId);
         continue;
       }
+    }
+    if (me?.role === 'admin' && (j.misdescribed || j.status === 'disputed')) {
+      // Allyfe admins settle disputes, so they see the whole job: description, photos, activity and both people's numbers.
+      jobs.push(j);
+      phoneOk.add(j.clientId);
+      if (j.artisanId) phoneOk.add(j.artisanId);
+      continue;
     }
     if (me?.role === 'rep' && sp && (sp.repId === me.id || (!sp.repId && j.city === me.city))) {
       // The representative coordinates sourcing, so sees every offer and order for their requests.
@@ -138,7 +145,7 @@ export function viewFor(state: AppState, userId: string | null): AppState {
       continue;
     }
     const phone = phoneOk.has(u.id) ? u.phone : '';
-    if (u.role === 'client' || u.role === 'rep') users[u.id] = { ...u, phone, bank: '' };
+    if (u.role === 'client' || u.role === 'rep' || u.role === 'admin') users[u.id] = { ...u, phone, bank: '' };
     else if (u.role === 'artisan')
       users[u.id] = { ...u, phone, bank: '', verification: { status: u.verification.status, files: {} }, apprentices: u.apprentices.map((a) => ({ ...a, phone: '' })), mentors: mentorsOf(state, u) };
     else users[u.id] = { ...u, phone, bank: '', verification: { status: u.verification.status, files: {} } };

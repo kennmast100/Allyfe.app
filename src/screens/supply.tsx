@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { Avatar, Icon } from '../components/art';
-import { BackBar, Empty, Notice, TopBar, dayLabel, timeAgo } from '../components/ui';
+import { BackBar, Empty, MapLink, Notice, TopBar, dayLabel, timeAgo } from '../components/ui';
 import { vendorServes } from '../domain/actions';
 import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, clientFeePercent, combineOffers, compareOffers, formatNaira, fullAddress, planDue, poTotal, serviceName, supplyFunds, supplyNeed } from '../domain/rules';
 import type { SupplyOption } from '../domain/rules';
@@ -1157,6 +1157,12 @@ export function RepRequest({ job: j }: { job: Job }) {
           <dt>Client</dt>
           <dd>
             {client.name} · {client.phone} · {fullAddress(j)}
+            {j.geo && (
+              <>
+                <br />
+                <MapLink geo={j.geo} />
+              </>
+            )}
           </dd>
           {artisan && (
             <>

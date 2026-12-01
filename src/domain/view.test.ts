@@ -132,3 +132,16 @@ describe('what each person can see', () => {
     expect(review.bids).toEqual([]);
   });
 });
+
+describe('admin view', () => {
+  it('shows the admin jobs marked not as described, with both phone numbers, and nothing else', () => {
+    const st = seedState(Date.now());
+    const v = viewFor(st, 'allyfe-admin');
+    expect(v.jobs.map((j) => j.id)).toContain('j-nd1');
+    expect(v.jobs.every((j) => j.misdescribed || j.status === 'disputed' || (j.status === 'completed' && j.rating))).toBe(true);
+    expect(v.users['c-ada'].phone).not.toBe('');
+    expect(v.users['a-joy'].phone).not.toBe('');
+    expect(v.users['c-kenneth'].phone).toBe('');
+    expect(Object.keys(v.wallets)).toEqual(['allyfe-admin'].filter((id) => id in st.wallets));
+  });
+});

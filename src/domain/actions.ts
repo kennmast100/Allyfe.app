@@ -1,4 +1,4 @@
-import type { AppState, Apprentice, HistoryEntry, Artisan, BankDetails, Category, City, Client, ImageRef, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
+import type { AppState, Apprentice, HistoryEntry, Artisan, BankDetails, Category, City, Client, GeoPoint, ImageRef, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
 import {
   CITIES,
   MIN_DESCRIPTION,
@@ -29,6 +29,8 @@ import {
   jobStars,
   MATERIAL_REJECT_REASONS,
   misdescribedSplit,
+  validGeo,
+  workmanshipOnly,
 } from './rules';
 import { seedState } from './seed';
 
@@ -49,6 +51,8 @@ export type JobDraft = {
   honest: boolean;
   invitedArtisanId?: string;
   specialisation?: string;
+  /** The exact location from the phone's GPS, when the client shares it. */
+  geo?: GeoPoint;
 };
 
 export type BidDraft = { lines: QuoteLine[]; serviceFee: number; day: string; message: string };
@@ -108,6 +112,8 @@ export type Action =
   | { type: 'rateRep'; jobId: string; stars: number; text: string }
   | { type: 'startWork'; jobId: string }
   | { type: 'flagMisdescribed'; jobId: string }
+  /** Admin only: release the held 10% visit fee to the artisan, or return it to the client. */
+  | { type: 'decideMisdescribed'; jobId: string; release: boolean; note: string }
   | { type: 'finishWork'; jobId: string }
   | { type: 'supervisorApprove'; jobId: string }
   | { type: 'notFinished'; jobId: string }
@@ -119,6 +125,8 @@ export type Action =
   | { type: 'chooseAnotherArtisan'; jobId: string }
   | { type: 'demoStartDay'; jobId: string }
   | { type: 'updateProfile'; kind: 'individual' | 'team'; teamName: string; teamMembers: string[]; bio: string; specialisations?: string[] }
+  /** Any user: set a profile picture, or remove it (no `photo`) to go back to the illustration. */
+  | { type: 'setProfilePhoto'; photo?: ImageRef }
   | { type: 'addApprentice'; name: string; phone: string; photo: ImageRef }
   | { type: 'removeApprentice'; apprenticeId: string }
   | { type: 'addVerificationFile'; key: string; image: ImageRef }
@@ -354,6 +362,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!d.title.trim()) fail('Add a short job title so artisans know what you need.');
       if (d.desc.trim().length < MIN_DESCRIPTION) fail(`Describe the job in more detail (at least ${MIN_DESCRIPTION} characters): sizes, quantities, what is broken and what you want.`);
       if (!d.addr.trim()) fail('Add the address where the work will happen.');
+      if (d.geo && !validGeo(d.geo)) fail('That location could not be used. Make sure you are at the job site in Nigeria and try again.');
       if (!d.preferredDays.length) fail('Pick at least one day for the work.');
       const earliest = earliestWorkDay(now);
       if (d.preferredDays.some((x) => x < earliest)) fail('Work can only be booked at least 24 hours after you post, so vendors can buy and deliver the materials.');
@@ -363,6 +372,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         preferredDays: d.preferredDays.slice().sort(), media: d.media, status: 'open', bids: [], invitedArtisanId: d.invitedArtisanId,
         ...(d.specialisation && JOB_ROLES.find((r) => r.role === d.category)?.specialisations.includes(d.specialisation) ? { specialisation: d.specialisation } : {}),
         escrow: 0, deliveredMaterials: [], noShows: [], history: [], createdAt: now,
+        ...(d.geo ? { geo: { lat: +d.geo.lat.toFixed(6), lng: +d.geo.lng.toFixed(6), accuracy: Math.round(d.geo.accuracy), at: d.geo.at } } : {}),
       };
       log(j, 'Job posted', c.name);
       s.jobs.unshift(j);
@@ -390,6 +400,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!artisanQualifies(a, j)) fail(a.city !== j.city ? `This job is in ${j.city}. You can only bid in ${a.city}.` : `${j.tier} jobs need a rating of 4.7★ or more.`);
       if (j.bids.some((b) => b.artisanId === a.id && b.status === 'pending')) fail('You have already bid on this job.');
       const b = action.bid;
+      if (workmanshipOnly(j.category) && b.lines.length) fail(`${serviceName(j.category)} quotations are workmanship only: you bring your own supplies.`);
       const lines: QuoteLine[] = b.lines.map((l) => {
         const qty = Math.round(l.qty);
         if (!(qty >= 1 && qty <= 9999)) fail('Each material needs a quantity of at least 1.');
@@ -433,7 +444,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       log(j, `Accepted ${name(b.artisanId)}'s quotation · ${formatNaira(b.serviceFee)} workmanship${charge.payNow ? ` · ${formatNaira(charge.due)} paid into Allyfe (incl. Allyfe service fee)` : ' · materials to be priced by market vendors'}`, c.name, {
         artisan: `Accepted ${name(b.artisanId)}'s quotation · ${formatNaira(b.serviceFee)} workmanship`,
       });
-      if (charge.billable.length) {
+      if (charge.billable.length && !workmanshipOnly(j.category)) {
         const supplyId = id('s');
         const rep = pickRep(j.city);
         j.supply = {
@@ -805,13 +816,35 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const a = assignedArtisan(j);
       expect(j, 'ready');
       const split = misdescribedSplit(j.serviceFee!);
-      credit(a.id, split.artisan, `Visit fee (10% of service fee) · ${j.title}`);
-      txn(j.clientId, `10% of service fee to ${a.name} for the visit`, split.artisan, 'out');
-      j.escrow -= split.artisan;
-      refundEscrow(j, `Refund · ${j.title}`);
+      // The 10% visit fee stays with Allyfe until an admin checks the claim; everything else goes back now.
+      j.clientFee = 0;
+      credit(j.clientId, j.escrow - split.artisan, `Refund · ${j.title}`);
+      j.escrow = split.artisan;
+      j.misdescribed = { fee: split.artisan, at: now };
       j.status = 'not_as_described';
-      log(j, 'Artisan found the job not as described', a.name);
-      alert(j.clientId, `${a.name} found “${j.title}” different from your description. ${formatNaira(split.artisan)} went to them for the visit and ${formatNaira(split.clientRefund)} came back to you. The materials stay with you.`, j.id);
+      log(j, `Artisan found the job not as described · ${formatNaira(split.artisan)} visit fee held for an Allyfe admin to check`, a.name);
+      alert(j.clientId, `${a.name} found “${j.title}” different from your description. ${formatNaira(split.clientRefund)} came back to you. Allyfe holds ${formatNaira(split.artisan)} (10%) until an admin checks the job; it goes to ${a.name} only if the admin agrees. The materials stay with you.`, j.id);
+      Object.values(s.users).filter((u) => u.role === 'admin').forEach((ad) => alert(ad.id, `“${j.title}” was marked not as described by ${a.name}. Check it and decide the ${formatNaira(split.artisan)} visit fee.`, j.id));
+      break;
+    }
+    case 'decideMisdescribed': {
+      const ad = meAs('admin');
+      const j = job(action.jobId);
+      const m = j.misdescribed || fail('This job was not marked not as described.');
+      if (m.decided) fail('This visit fee has already been decided.');
+      const note = action.note.trim().slice(0, 300);
+      if (!note) fail('Write a short reason; both sides see it.');
+      const a = name(j.artisanId!);
+      if (action.release) {
+        credit(j.artisanId!, m.fee, `Visit fee (10% of service fee) · ${j.title}`);
+        txn(j.clientId, `10% of service fee to ${a} for the visit`, m.fee, 'out');
+      } else credit(j.clientId, m.fee, `Visit fee returned · ${j.title}`);
+      j.escrow -= m.fee;
+      m.decided = { outcome: action.release ? 'artisan' : 'client', note, by: ad.name, at: now };
+      if (j.status === 'disputed') j.status = 'not_as_described';
+      log(j, action.release ? `Allyfe admin released the ${formatNaira(m.fee)} visit fee to ${a}: ${note}` : `Allyfe admin returned the ${formatNaira(m.fee)} visit fee to the client: ${note}`, ad.name);
+      alert(j.artisanId!, action.release ? `An Allyfe admin released ${formatNaira(m.fee)} for your visit to “${j.title}”. Reason: ${note}` : `An Allyfe admin did not release the visit fee for “${j.title}”; it went back to the client. Reason: ${note}`, j.id);
+      alert(j.clientId, action.release ? `An Allyfe admin paid ${a} the ${formatNaira(m.fee)} visit fee for “${j.title}”. Reason: ${note}` : `An Allyfe admin returned the ${formatNaira(m.fee)} visit fee for “${j.title}” to your wallet. Reason: ${note}`, j.id);
       break;
     }
     case 'finishWork': {
@@ -966,6 +999,14 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       }
       break;
     }
+    case 'setProfilePhoto': {
+      const u = me();
+      if (action.photo) {
+        if (!/^(data:image\/|https:\/\/)/.test(action.photo)) fail('Upload a photo from your phone.');
+        u.avatar.photo = action.photo;
+      } else delete u.avatar.photo;
+      break;
+    }
     case 'addApprentice': {
       const a = meAs('artisan');
       if (!action.name.trim()) fail("Add your apprentice's name.");
@@ -986,7 +1027,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     /* ---------- verification ---------- */
     case 'addVerificationFile': {
       const u = me();
-      if (u.role === 'client' || u.role === 'rep') return fail('This account does not need verification.');
+      if (u.role === 'client' || u.role === 'rep' || u.role === 'admin') return fail('This account does not need verification.');
       if (u.verification.status === 'review' || u.verification.status === 'verified') fail('Your documents are already submitted.');
       u.verification.files[action.key] = action.image;
       u.verification.status = 'partial';
@@ -994,7 +1035,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     }
     case 'submitVerification': {
       const u = me();
-      if (u.role === 'client' || u.role === 'rep') return fail('This account does not need verification.');
+      if (u.role === 'client' || u.role === 'rep' || u.role === 'admin') return fail('This account does not need verification.');
       const needed = VERIFICATION_ITEMS[u.role].map((i) => i.key);
       if (!needed.every((k) => u.verification.files[k])) fail('Add every photo before submitting.');
       u.verification.status = 'review';
@@ -1002,7 +1043,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     }
     case 'approveVerification': {
       const u = s.users[action.userId];
-      if (!u || u.role === 'client' || u.role === 'rep') return fail('Nothing to approve.');
+      if (!u || u.role === 'client' || u.role === 'rep' || u.role === 'admin') return fail('Nothing to approve.');
       if (u.verification.status !== 'review') fail('Submit the documents first.');
       u.verification.status = 'verified';
       alert(u.id, u.role === 'artisan' ? 'You are verified. Clients can now find you and you can bid on jobs.' : `${u.name} is verified.`);
@@ -1059,7 +1100,7 @@ const CITY_CODE: Record<City, string> = { 'Port Harcourt': 'PH', Lagos: 'LA', Ab
 export const ALLYFE_ACCOUNT = 'allyfe';
 
 /** A vendor gets a materials request only if verified, in the same city, and selling that kind of material. */
-export const vendorServes = (v: Vendor, j: Pick<Job, 'city' | 'category'>) => v.verification.status === 'verified' && v.city === j.city && v.categories.includes(j.category);
+export const vendorServes = (v: Vendor, j: Pick<Job, 'city' | 'category'>) => !workmanshipOnly(j.category) && v.verification.status === 'verified' && v.city === j.city && v.categories.includes(j.category);
 
 export const VERIFICATION_ITEMS: Record<'artisan' | 'vendor', { key: string; title: string; hint: string }[]> = {
   artisan: [

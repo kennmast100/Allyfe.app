@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Avatar, CategoryIcon, HouseArt, Icon, Picture } from '../components/art';
-import { BackBar, Calendar, Empty, Journey, MediaInput, Notice, PersonRow, SimButton, Stars, StatusTag, TopBar, VTick, dayLabel, timeAgo } from '../components/ui';
+import { BackBar, Calendar, Empty, Journey, Lightbox, LocationButton, MapLink, MediaInput, Notice, PersonRow, SimButton, Stars, StatusTag, TopBar, VTick, dayLabel, timeAgo } from '../components/ui';
 import { isVideo } from '../components/media';
 import type { JobDraft } from '../domain/actions';
 import { mentorsOf } from '../domain/view';
@@ -350,7 +350,7 @@ const PROMPTS: Record<Category, string> = {
   Welder: 'What you want made (gate, burglary proof, railing…), sizes, the pipe or bar you prefer, and the paint colour.',
   'Aluminium Fabricator': 'How many windows, doors or partitions, their sizes, sliding or casement, and the frame and glass colour.',
   'Glass Installer': 'What you need (shower cubicle, mirror, glass door…), sizes, glass thickness or type, and the hardware finish.',
-  Cleaner: 'The type of cleaning, number of rooms or m², any after-building dust or paint, and whether cleaning supplies are needed.',
+  Cleaner: 'The type of cleaning, number of rooms or m², and any after-building dust or paint. The cleaner brings their own supplies.',
   'AC Technician': 'Installation, servicing or repair, how many units, their horsepower and brand, and what is wrong.',
   Builder: 'What you want built or renovated, sizes, the stage it is at now, and whether you have drawings.',
 };
@@ -461,7 +461,8 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
           <label className="f" htmlFor="faddr">
             Address <em>(shared only with the artisan you accept and Allyfe's delivery team)</em>
           </label>
-          <input id="faddr" type="text" value={d.addr} onChange={(e) => set({ addr: e.target.value })} />
+          <input id="faddr" type="text" value={d.addr} placeholder="House number, street, area and a landmark" onChange={(e) => set({ addr: e.target.value })} />
+          <LocationButton value={d.geo} onChange={(geo) => set({ geo })} />
           <label className="f">
             Photos or a short video <em>(clear photos only · videos up to 20 s)</em>
           </label>
@@ -734,38 +735,6 @@ export function JobHeader({ job: j, artisanView }: { job: Job; artisanView?: boo
 }
 
 /** Full-screen view of a job's photos and videos, with next/previous when there are several. */
-function Lightbox({ media, start, onClose }: { media: string[]; start: number; onClose: () => void }) {
-  const [i, setI] = useState(start);
-  const [fit, setFit] = useState(false);
-  const many = media.length > 1;
-  return (
-    <div className={'lightbox' + (fit ? ' fit' : '')} role="dialog" aria-modal="true" aria-label={`Photo ${i + 1} of ${media.length}`}>
-      <button className="lb-close" aria-label="Close" onClick={onClose}>
-        ✕
-      </button>
-      <button className="lb-fit" onClick={() => setFit(!fit)}>
-        {fit ? 'Fill screen' : 'Show whole photo'}
-      </button>
-      <div className="lb-pic">
-        <Picture src={media[i]} alt={`Job photo ${i + 1}`} />
-      </div>
-      {many && (
-        <div className="lb-nav" onClick={(e) => e.stopPropagation()}>
-          <button aria-label="Previous photo" onClick={() => setI((i + media.length - 1) % media.length)}>
-            ‹
-          </button>
-          <span>
-            {i + 1} / {media.length}
-          </span>
-          <button aria-label="Next photo" onClick={() => setI((i + 1) % media.length)}>
-            ›
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function JobDetails({ job: j, hideAddress }: { job: Job; hideAddress?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
   return (
@@ -788,12 +757,20 @@ export function JobDetails({ job: j, hideAddress }: { job: Job; hideAddress?: bo
             <div className="small mt6">Tap a photo to see it full screen.</div>
           </>
         )}
-        {open != null && <Lightbox media={j.media} start={open} onClose={() => setOpen(null)} />}
+        {open != null && <Lightbox media={j.media} start={open} onClose={() => setOpen(null)} label="Job photo" />}
         <dl className="summary">
           <dt>{j.scheduledDay ? 'Scheduled' : "Client's days"}</dt>
           <dd>{j.scheduledDay ? dayLabel(j.scheduledDay) : j.preferredDays.map(dayLabel).join(', ')}</dd>
           <dt>Address</dt>
-          <dd>{hideAddress ? `${j.city} · shared once your bid is accepted` : fullAddress(j)}</dd>
+          <dd>
+            {hideAddress ? `${j.city} · shared once your bid is accepted` : fullAddress(j)}
+            {!hideAddress && j.geo && (
+              <>
+                <br />
+                <MapLink geo={j.geo} />
+              </>
+            )}
+          </dd>
         </dl>
       </div>
     </>
@@ -1031,14 +1008,21 @@ export function ClientJob({ job: j }: { job: Job }) {
         <div className="focus bad">
           <h4>Marked “not as described”</h4>
           <p>
-            {af} found the job different from your description. Under the 10% rule, {formatNaira(ms.artisan)} of the service fee paid for the visit and {formatNaira(ms.clientRefund)} came back to you. The materials stay with you.
+            {af} found the job different from your description. {formatNaira(ms.clientRefund)} came back to you and the materials stay with you.{' '}
+            {j.misdescribed?.decided
+              ? j.misdescribed.decided.outcome === 'artisan'
+                ? `An Allyfe admin paid ${af} the ${formatNaira(j.misdescribed.fee)} visit fee (10%). Reason: “${j.misdescribed.decided.note}”`
+                : `An Allyfe admin returned the ${formatNaira(j.misdescribed.fee)} visit fee to your wallet. Reason: “${j.misdescribed.decided.note}”`
+              : `Allyfe holds ${formatNaira(ms.artisan)} (10%) until an admin checks the job; it goes to ${af} only if the admin agrees.`}
           </p>
           <button className="btn secondary" onClick={() => go({ name: 'postJob', category: j.category })}>
             Post the job again with the right details
           </button>
-          <button className="btn concern" onClick={() => dispatch({ type: 'raiseConcern', jobId: j.id }, 'Allyfe will review and contact you both.')}>
-            I disagree, ask Allyfe to review
-          </button>
+          {!j.misdescribed?.decided && (
+            <button className="btn concern" onClick={() => dispatch({ type: 'raiseConcern', jobId: j.id }, 'Allyfe will review and contact you both.')}>
+              I disagree, ask Allyfe to review
+            </button>
+          )}
         </div>
       );
       break;

@@ -8,6 +8,7 @@ import { BidReview, ClientHome, ClientJob, Discover, JobPosted, PostJob, ProProf
 import { OrderDetail, Orders, RepHome, RepRequest, RepRequests, VendorHome, VendorProfile, VendorRecords } from './screens/supply';
 import { Alerts, Comments, Composer, Feed, Me, Offline, OfflineBanner, Terms, Wallet } from './screens/shared';
 import { AuthFlow } from './screens/auth';
+import { AdminCase, AdminHome } from './screens/admin';
 
 /** Screens that cannot work without a connection show the Offline screen instead. */
 const NEEDS_NETWORK: Route['name'][] = ['postJob', 'bid', 'quote', 'composer', 'verify', 'rate', 'order', 'profileEdit'];
@@ -16,7 +17,7 @@ function Screen({ route, user }: { route: Route; user: User }) {
   const { state } = useApp();
   switch (route.name) {
     case 'home':
-      return user.role === 'client' ? <ClientHome /> : user.role === 'artisan' ? <ArtisanHome /> : user.role === 'rep' ? <RepHome /> : <VendorHome />;
+      return user.role === 'client' ? <ClientHome /> : user.role === 'artisan' ? <ArtisanHome /> : user.role === 'rep' ? <RepHome /> : user.role === 'admin' ? <AdminHome /> : <VendorHome />;
     case 'discover':
       return <Discover category={route.category} />;
     case 'pro':
@@ -31,6 +32,7 @@ function Screen({ route, user }: { route: Route; user: User }) {
       const job = state.jobs.find((j) => j.id === route.jobId);
       if (!job) return <Projects />;
       if (user.role === 'vendor') return <OrderDetail jobId={job.id} />;
+      if (user.role === 'admin') return <AdminCase job={job} />;
       if (user.role === 'rep') return job.supply ? <RepRequest job={job} /> : <RepRequests />;
       return user.role === 'client' ? <ClientJob job={job} /> : <ArtisanJob job={job} />;
     }

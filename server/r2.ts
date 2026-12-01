@@ -139,6 +139,8 @@ function mediaSlots(action: Record<string, any>): Slot[] {
       return one(action, 'image', 'verification', true);
     case 'createPost':
       return one(action, 'image', 'posts');
+    case 'setProfilePhoto':
+      return one(action, 'photo', 'profiles');
     case 'registerUser':
       return [...one(action.profile, 'photo', 'profiles'), ...many(action.profile?.work, 'portfolio')];
     default:
@@ -209,7 +211,7 @@ export function createMediaStore(config: R2Config | null, deps: { fetch?: typeof
       const key = ref.slice(PRIVATE_PREFIX.length);
       const [, owner] = key.split('/');
       // The owner, or Allyfe staff (representatives for now; admins later).
-      if (owner !== viewer.id && viewer.role !== 'rep') return null;
+      if (owner !== viewer.id && viewer.role !== 'rep' && viewer.role !== 'admin') return null;
       const url = presignGet({ ...creds, host, path: `/${config.privateBucket}/${key}`, expires: 300, now: now() });
       return config.endpoint ? url.replace(`https://${host}`, base) : url;
     },

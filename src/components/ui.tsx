@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Avatar, Icon, Logo, type IconName } from './art';
+import { Avatar, Icon, Logo, Picture, type IconName } from './art';
 import { useApp, type Route } from '../store/store';
-import type { User } from '../domain/types';
+import type { GeoPoint, User } from '../domain/types';
 import { repQueue, vendorQueue } from '../domain/view';
-import { JOB_STATUS_LABEL, JOB_STATUS_TONE, dayKey, journeyIndex, journeySteps } from '../domain/rules';
+import { JOB_STATUS_LABEL, JOB_STATUS_TONE, dayKey, journeyIndex, journeySteps, mapLink, validGeo } from '../domain/rules';
 import { MediaError, readPhoto, readVideo } from './media';
 import type { Job } from '../domain/types';
 
@@ -138,7 +138,12 @@ export function BottomNav() {
             { label: 'Feed', icon: 'feed', route: { name: 'feed' } },
             { label: 'Wallet', icon: 'wallet', route: { name: 'wallet' } },
           ]
-        : user.role === 'rep'
+        : user.role === 'admin'
+          ? [
+              { label: 'Cases', icon: 'shield', route: { name: 'home' }, badge: state.jobs.filter((j) => j.misdescribed && !j.misdescribed.decided).length },
+              { label: 'Feed', icon: 'feed', route: { name: 'feed' } },
+            ]
+          : user.role === 'rep'
           ? [
               { label: 'Home', icon: 'home', route: { name: 'home' } },
               { label: 'Requests', icon: 'requests', route: { name: 'supply' }, badge: repQueue(state, user.id).action.length },
@@ -310,4 +315,102 @@ export function timeAgo(at: number, now = Date.now()) {
   const d = Math.round(h / 24);
   if (d < 30) return `${d}d`;
   return new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
+/** Full-screen photo viewer: job photos, community posts, profile pictures. */
+export function Lightbox({ media, start = 0, onClose, label = 'Photo' }: { media: string[]; start?: number; onClose: () => void; label?: string }) {
+  const [i, setI] = useState(start);
+  const [fit, setFit] = useState(false);
+  const many = media.length > 1;
+  return (
+    <div className={'lightbox' + (fit ? ' fit' : '')} role="dialog" aria-modal="true" aria-label={many ? `${label} ${i + 1} of ${media.length}` : label}>
+      <button className="lb-close" aria-label="Close" onClick={onClose}>
+        ✕
+      </button>
+      <button className="lb-fit" onClick={() => setFit(!fit)}>
+        {fit ? 'Fill screen' : 'Show whole photo'}
+      </button>
+      <div className="lb-pic">
+        <Picture src={media[i]} alt={`${label} ${i + 1}`} />
+      </div>
+      {many && (
+        <div className="lb-nav" onClick={(e) => e.stopPropagation()}>
+          <button aria-label="Previous photo" onClick={() => setI((i + media.length - 1) % media.length)}>
+            ‹
+          </button>
+          <span>
+            {i + 1} / {media.length}
+          </span>
+          <button aria-label="Next photo" onClick={() => setI((i + 1) % media.length)}>
+            ›
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- exact location from the phone's GPS ---------- */
+/** Asks the phone for its GPS position (the person must allow it). Accuracy is in metres. */
+export function LocationButton({ value, onChange }: { value?: GeoPoint; onChange: (g: GeoPoint | undefined) => void }) {
+  const { toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const locate = () => {
+    if (!('geolocation' in navigator)) return toast("This phone can't share its location. Type the address and a landmark instead.");
+    setBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        setBusy(false);
+        const g: GeoPoint = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.max(1, Math.round(p.coords.accuracy)), at: Date.now() };
+        const rough = g.accuracy > 5000;
+        if (!validGeo(g)) return toast(rough ? 'The location is too rough. Go outside or turn on GPS, then try again.' : 'That location is outside Nigeria. Use it at the job site.');
+        onChange(g);
+      },
+      (e) => {
+        setBusy(false);
+        toast(e.code === e.PERMISSION_DENIED ? 'Location is blocked. Allow location for Allyfe in your phone settings, or type the address.' : "Couldn't get your location. Turn on GPS and try again.");
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+    );
+  };
+  return (
+    <div className="geo-box">
+      {value ? (
+        <>
+          <span className="small">
+            📍 Exact location saved · accurate to about {value.accuracy} m ·{' '}
+            <a href={mapLink(value)} target="_blank" rel="noreferrer">
+              check on map
+            </a>
+          </span>
+          <div className="row mt6">
+            <button className="btn secondary sm" disabled={busy} onClick={locate}>
+              {busy ? 'Locating…' : 'Update'}
+            </button>
+            <button className="link small" onClick={() => onChange(undefined)}>
+              Remove
+            </button>
+          </div>
+          {value.accuracy > 100 && <span className="small warn-ink">Not very precise. Step outside and tap Update for a better fix.</span>}
+        </>
+      ) : (
+        <>
+          <button className="btn secondary sm" disabled={busy} onClick={locate}>
+            {busy ? 'Getting your location…' : "📍 Use my phone's location"}
+          </button>
+          <span className="small block mt6">Are you at the job site? Share the exact spot so the artisan and Allyfe's delivery team find it easily.</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** "Open in Maps" for a job's exact location. */
+export function MapLink({ geo }: { geo?: GeoPoint }) {
+  if (!geo) return null;
+  return (
+    <a className="map-link" href={mapLink(geo)} target="_blank" rel="noreferrer">
+      📍 Open exact location in Maps <span className="small">(±{geo.accuracy} m)</span>
+    </a>
+  );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Avatar, Icon, Logo, Picture, SCENE_KEYS } from '../components/art';
-import { BackBar, Empty, MediaInput, Stars, TopBar, VTick, timeAgo } from '../components/ui';
+import { BackBar, Empty, Lightbox, MediaInput, Stars, TopBar, VTick, timeAgo } from '../components/ui';
 import { formatNaira } from '../domain/rules';
 import type { Artisan, User } from '../domain/types';
 import { useApp } from '../store/store';
@@ -8,6 +8,8 @@ import { useApp } from '../store/store';
 /* ---------------- Feed ---------------- */
 export function Feed() {
   const { state, user, dispatch, go } = useApp();
+  // The post picture opened full screen.
+  const [full, setFull] = useState<string | null>(null);
   return (
     <>
       <TopBar />
@@ -47,10 +49,10 @@ export function Feed() {
                   </div>
                 </div>
               </div>
-              <div className="post-img">
+              <button className="post-img" aria-label="Open the picture full screen" onClick={() => setFull(p.image)}>
                 <Picture src={p.image} alt={p.text} />
                 {p.stock && <span className="stock-badge">In stock</span>}
-              </div>
+              </button>
               {p.stock && (
                 <div className="stock-row">
                   <b>{p.stock.name}</b>
@@ -80,6 +82,7 @@ export function Feed() {
           );
         })}
       </div>
+      {full && <Lightbox media={[full]} onClose={() => setFull(null)} label="Community post" />}
     </>
   );
 }
@@ -88,6 +91,7 @@ export function Feed() {
 export function Comments({ postId }: { postId: string }) {
   const { state, user, dispatch } = useApp();
   const [text, setText] = useState('');
+  const [full, setFull] = useState(false);
   const p = state.posts.find((x) => x.id === postId);
   if (!p || !user) return <BackBar />;
   const a = state.users[p.authorId];
@@ -102,9 +106,10 @@ export function Comments({ postId }: { postId: string }) {
             <div className="small">{timeAgo(p.at)}</div>
           </div>
         </div>
-        <div className="post-img">
+        <button className="post-img" aria-label="Open the picture full screen" onClick={() => setFull(true)}>
           <Picture src={p.image} alt={p.text} />
-        </div>
+        </button>
+        {full && <Lightbox media={[p.image]} onClose={() => setFull(false)} label="Community post" />}
         <p>{p.text}</p>
         <div className="small">
           {p.likes.length} like{p.likes.length === 1 ? '' : 's'}
@@ -356,24 +361,40 @@ export function OfflineBanner() {
 }
 
 /* ---------------- Me / account ---------------- */
+const ROLE_LABEL: Partial<Record<User['role'], string>> = { client: 'Client', vendor: 'Market vendor', rep: 'Allyfe representative' };
+
 export function Me() {
   const { user, state, dispatch, go, forcedOffline, setForcedOffline, env, auth } = useApp();
+  const [full, setFull] = useState(false);
   if (!user) return null;
-  const verified = user.role === 'client' || user.role === 'rep' ? null : user.verification.status;
+  const verified = user.role === 'client' || user.role === 'rep' || user.role === 'admin' ? null : user.verification.status;
   return (
     <>
       <TopBar />
       <div className="greet">
-        <Avatar spec={user.avatar} size={62} />
+        <button className="av-btn" aria-label={user.avatar.photo ? 'View your profile picture' : 'Add a profile picture'} onClick={() => user.avatar.photo && setFull(true)}>
+          <Avatar spec={user.avatar} size={62} />
+        </button>
         <div>
           <div className="nm">{user.name}</div>
           <div className="sl">
-            {user.role === 'client' ? 'Client' : user.role === 'artisan' ? (user as Artisan).trade : 'Market vendor'} · {user.area}
+            {ROLE_LABEL[user.role] ?? (user as Artisan).trade} · {user.area}
           </div>
           <div className="sl">{user.phone}</div>
         </div>
         <span />
       </div>
+      <div className="row mb12 av-actions">
+        <MediaInput className="btn secondary sm" label="Choose a profile picture" onMedia={(photo) => dispatch({ type: 'setProfilePhoto', photo }, 'Profile picture updated.')}>
+          {user.avatar.photo ? 'Change picture' : 'Add a profile picture'}
+        </MediaInput>
+        {user.avatar.photo && (
+          <button className="link small" onClick={() => confirm('Remove your profile picture?') && dispatch({ type: 'setProfilePhoto' }, 'Profile picture removed.')}>
+            Remove
+          </button>
+        )}
+      </div>
+      {full && user.avatar.photo && <Lightbox media={[user.avatar.photo]} onClose={() => setFull(false)} label="Profile picture" />}
       {user.role === 'artisan' && (
         <div className="row tc mb12">
           <div className="card stat">

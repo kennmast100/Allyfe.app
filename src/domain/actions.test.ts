@@ -227,13 +227,32 @@ describe('the full journey', () => {
     expect(s.jobs[0].status).toBe('completed');
   });
 
-  it('applies the 10% rule to the service fee; the materials stay with the client', () => {
+  it('applies the 10% rule to the service fee; only an admin releases it; the materials stay with the client', () => {
     let { s, job } = delivered();
     const before = s.wallets['c-kenneth'];
+    const ibrahim = seedState(T0).wallets['a-ibrahim'];
     s = as(s, 'a-ibrahim', { type: 'flagMisdescribed', jobId: job.id });
     expect(s.jobs[0].status).toBe('not_as_described');
     expect(s.wallets['c-kenneth']).toBe(before + 18000 + 1000); // 90% of the workmanship, plus Allyfe's fee on it
-    expect(s.wallets['a-ibrahim'] - seedState(T0).wallets['a-ibrahim']).toBe(2000);
+    expect(s.wallets['a-ibrahim']).toBe(ibrahim); // the 10% is held, not paid
+    expect(s.jobs[0]).toMatchObject({ escrow: 2000, misdescribed: { fee: 2000 } });
+    expect(s.alerts['allyfe-admin'][0].text).toMatch(/not as described/);
+    for (const who of ['a-ibrahim', 'c-kenneth', 'r-ifeoma']) expect(() => as(s, who, { type: 'decideMisdescribed', jobId: job.id, release: true, note: 'ok' })).toThrow(/Only admins/);
+    expect(() => as(s, 'allyfe-admin', { type: 'decideMisdescribed', jobId: job.id, release: true, note: ' ' })).toThrow(/short reason/);
+    s = as(s, 'allyfe-admin', { type: 'decideMisdescribed', jobId: job.id, release: true, note: 'Photos show a second bathroom not in the description.' });
+    expect(s.wallets['a-ibrahim'] - ibrahim).toBe(2000);
+    expect(s.jobs[0].escrow).toBe(0);
+    expect(() => as(s, 'allyfe-admin', { type: 'decideMisdescribed', jobId: job.id, release: false, note: 'again' })).toThrow(/already been decided/);
+  });
+
+  it('lets the admin return the visit fee to the client instead, even after the client disputes', () => {
+    let { s, job } = delivered();
+    s = as(s, 'a-ibrahim', { type: 'flagMisdescribed', jobId: job.id });
+    s = as(s, 'c-kenneth', { type: 'raiseConcern', jobId: job.id });
+    const before = s.wallets['c-kenneth'];
+    s = as(s, 'allyfe-admin', { type: 'decideMisdescribed', jobId: job.id, release: false, note: 'The job matched the description.' });
+    expect(s.wallets['c-kenneth'] - before).toBe(2000);
+    expect(s.jobs[0]).toMatchObject({ status: 'not_as_described', escrow: 0, misdescribed: { decided: { outcome: 'client' } } });
   });
 });
 
@@ -767,5 +786,49 @@ describe('feed', () => {
   });
   it('uses the date helpers consistently', () => {
     expect(dayKey(new Date(2026, 0, 5))).toBe('2026-01-05');
+  });
+});
+
+describe('cleaners', () => {
+  it('quote workmanship only: no materials, vendors or representative', () => {
+    let { s, job } = posted({ category: 'Cleaner', title: 'Deep clean a 3-bedroom flat', desc: 'Three bedrooms, two bathrooms and the kitchen after painting. Paint spots on the tiles and dust everywhere.' });
+    expect(() => as(s, 'a-joy', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [{ key: 'custom:x', name: 'Bleach', unit: 'bottle', unitPrice: 0, qty: 1 }] }) })).toThrow(/workmanship only/);
+    s = as(s, 'a-joy', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [], serviceFee: 30000 }) });
+    s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: J(s, job.id).bids[0].id });
+    const j = J(s, job.id);
+    expect(j.supply).toBeUndefined();
+    expect(j.status).toBe('ready');
+    expect(s.alerts['v-glass']?.some((a) => a.jobId === job.id) ?? false).toBe(false);
+    expect(s.alerts['r-ifeoma']?.some((a) => a.jobId === job.id) ?? false).toBe(false);
+  });
+});
+
+describe('profile pictures', () => {
+  it('any user can set and remove a profile picture', () => {
+    at(T0);
+    let s = seedState(T0);
+    const pic = 'data:image/jpeg;base64,/9j/4AAQ';
+    for (const id of ['c-kenneth', 'a-emeka', 'v-mile3', 'r-ifeoma']) {
+      s = as(s, id, { type: 'setProfilePhoto', photo: pic });
+      expect(s.users[id].avatar.photo).toBe(pic);
+    }
+    s = as(s, 'c-kenneth', { type: 'setProfilePhoto' });
+    expect(s.users['c-kenneth'].avatar.photo).toBeUndefined();
+    expect(() => as(s, 'c-kenneth', { type: 'setProfilePhoto', photo: 'javascript:alert(1)' })).toThrow(/Upload a photo/);
+  });
+});
+
+describe('exact location', () => {
+  it('stores the phone GPS fix with the job and shares it like the address', () => {
+    const geo = { lat: 4.8156123456, lng: 7.0498123456, accuracy: 8.4, at: T0 };
+    let { s, job } = posted({ geo });
+    expect(J(s, job.id).geo).toEqual({ lat: 4.815612, lng: 7.049812, accuracy: 8, at: T0 });
+    expect(viewFor(s, 'a-ibrahim').jobs.find((j) => j.id === job.id)!.geo).toBeUndefined(); // not hired yet
+    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid() });
+    s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: J(s, job.id).bids[0].id });
+    expect(viewFor(s, 'a-ibrahim').jobs.find((j) => j.id === job.id)!.geo).toMatchObject({ lat: 4.815612 });
+    expect(viewFor(s, 'r-ifeoma').jobs.find((j) => j.id === job.id)!.geo).toMatchObject({ lat: 4.815612 });
+    expect(viewFor(s, 'v-oilmill').jobs.find((j) => j.id === job.id)?.geo).toBeUndefined();
+    expect(() => posted({ geo: { lat: 51.5, lng: -0.12, accuracy: 10, at: T0 } })).toThrow(/location could not be used/);
   });
 });

@@ -1,4 +1,4 @@
-export type Role = 'client' | 'artisan' | 'vendor' | 'rep';
+export type Role = 'client' | 'artisan' | 'vendor' | 'rep' | 'admin';
 export type Tier = 'Basic' | 'Pro' | 'Premium';
 /** The 12 main job roles for the first launch. A job's category is the role it needs. */
 export type Category =
@@ -67,7 +67,9 @@ export type BankDetails = { bankName: string; accountNumber: string; accountName
 /** Allyfe market representative: staff who coordinate material sourcing in a city. Invitation only. */
 /** Allyfe market representative: the only link between clients and vendors. Rated by clients after each job. */
 export type Rep = BaseUser & { role: 'rep'; bank: string; markets: string[]; rating: number; ratingCount: number };
-export type User = Client | Artisan | Vendor | Rep;
+/** Allyfe staff who settle disputes, such as the visit fee on a job marked not as described. Created by Allyfe, never by sign-up. */
+export type Admin = BaseUser & { role: 'admin'; bank: string };
+export type User = Client | Artisan | Vendor | Rep | Admin;
 
 /**
  * One line of an artisan's quotation: a catalogue item or a custom item.
@@ -234,10 +236,20 @@ export type Job = {
   noShows: { artisanId: string; at: number }[];
   /** Allyfe's service fee the client has paid on this job, held until Job done (refunded with any refund). */
   clientFee?: number;
+  /**
+   * Set when the artisan marks the job not as described. The 10% visit fee stays held by Allyfe
+   * until an admin decides: release it to the artisan, or return it to the client.
+   */
+  misdescribed?: { fee: number; at: number; decided?: { outcome: 'artisan' | 'client'; note: string; by: string; at: number } };
+  /** The job's exact location from the client's phone (GPS), shared with the hired artisan and the representative. */
+  geo?: GeoPoint;
   history: HistoryEntry[];
   rating?: JobRating;
   createdAt: number;
 };
+
+/** A point from the phone's GPS. `accuracy` is in metres. */
+export type GeoPoint = { lat: number; lng: number; accuracy: number; at: number };
 
 export type Comment = { id: string; authorId: string; text: string; at: number };
 /** A vendor's post can advertise an item in stock. */

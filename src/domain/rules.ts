@@ -1,4 +1,4 @@
-import type { Allocation, Artisan, Category, City, Job, OfferItem, PurchaseOrder, QuoteLine, Supply, SupplyLine, SupplyOffer, Tier } from './types';
+import type { Allocation, Artisan, Category, City, GeoPoint, Job, OfferItem, PurchaseOrder, QuoteLine, Supply, SupplyLine, SupplyOffer, Tier } from './types';
 
 /**
  * The 12 main job roles for the first launch. People pick from this short list;
@@ -36,6 +36,10 @@ export const feePercent = (tier: Tier) => `${Math.round(PLATFORM_FEE_RATES[tier]
 export const CLIENT_FEE_RATES: Record<Tier, number> = { Basic: 0.05, Pro: 0.05, Premium: 0.07 };
 export const clientFee = (amount: number, tier: Tier) => (amount > 0 ? Math.round(amount * CLIENT_FEE_RATES[tier]) : 0);
 export const clientFeePercent = (tier: Tier) => `${Math.round(CLIENT_FEE_RATES[tier] * 100)}%`;
+
+/** Trades whose quotations are workmanship only: no materials list, no vendors, no representative. */
+export const WORKMANSHIP_ONLY: Category[] = ['Cleaner'];
+export const workmanshipOnly = (c: Category) => WORKMANSHIP_ONLY.includes(c);
 
 /** Share of the service fee the client forfeits when an artisan finds the job misdescribed on arrival. */
 export const MISDESCRIBED_FORFEIT = 0.1;
@@ -339,6 +343,12 @@ export function misdescribedSplit(serviceFee: number): { artisan: number; client
   const artisan = Math.round(serviceFee * MISDESCRIBED_FORFEIT);
   return { artisan, clientRefund: serviceFee - artisan };
 }
+
+/** A GPS fix from the phone that looks real: inside Nigeria, with a sensible accuracy. */
+export const validGeo = (g: GeoPoint | undefined): g is GeoPoint =>
+  !!g && Number.isFinite(g.lat) && Number.isFinite(g.lng) && g.lat >= 4 && g.lat <= 14 && g.lng >= 2.5 && g.lng <= 15 && g.accuracy > 0 && g.accuracy <= 5000;
+/** Opens the exact point in the phone's maps app (Google Maps on Android, the browser elsewhere). */
+export const mapLink = (g: Pick<GeoPoint, 'lat' | 'lng'>) => `https://www.google.com/maps/search/?api=1&query=${g.lat.toFixed(6)},${g.lng.toFixed(6)}`;
 
 /** The job address with its city, without repeating the city when the address already has it. */
 export const fullAddress = (j: Pick<Job, 'addr' | 'city'>) => (j.addr.toLowerCase().includes(j.city.toLowerCase()) ? j.addr : `${j.addr}, ${j.city}`);
