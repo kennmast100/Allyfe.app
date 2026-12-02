@@ -838,3 +838,38 @@ describe('exact location', () => {
     expect(() => posted({ geo: { lat: 51.5, lng: -0.12, accuracy: 10, at: T0 } })).toThrow(/location could not be used/);
   });
 });
+
+describe('support chat', () => {
+  it('lets anyone complain to Allyfe; the bot answers at once and an admin replies in the same chat', () => {
+    let { s, job } = awarded();
+    expect(() => as(s, 'c-kenneth', { type: 'openTicket', topic: 'job', text: 'help' })).toThrow(/at least 10 characters/);
+    expect(() => as(s, 'c-ada', { type: 'openTicket', topic: 'job', jobId: job.id, text: 'Something is wrong here.' })).toThrow(/part of/);
+    s = as(s, 'c-kenneth', { type: 'openTicket', topic: 'artisan', jobId: job.id, text: 'The artisan was rude on the phone.' });
+    const t = s.tickets![0];
+    expect(t).toMatchObject({ ref: 'HELP-1002', userId: 'c-kenneth', jobId: job.id, status: 'open' });
+    expect(t.messages.map((m) => m.from)).toEqual(['c-kenneth', 'bot']);
+    expect(s.alerts['allyfe-admin'][0]).toMatchObject({ ticketId: t.id });
+    // Other people can't read or write in it; the admin can.
+    expect(viewFor(s, 'c-ada').tickets).toEqual([]);
+    expect(viewFor(s, 'a-ibrahim').tickets).toEqual([]);
+    expect(viewFor(s, 'allyfe-admin').tickets!.map((x) => x.id)).toContain(t.id);
+    expect(() => as(s, 'c-ada', { type: 'supportMessage', ticketId: t.id, text: 'hi' })).toThrow(/someone else/);
+    expect(() => as(s, 'allyfe-admin', { type: 'openTicket', topic: 'other', text: 'Admins cannot open tickets.' })).toThrow(/Admins answer/);
+    s = as(s, 'allyfe-admin', { type: 'supportMessage', ticketId: t.id, text: 'Sorry about that. We have spoken to Ibrahim.' });
+    expect(s.alerts['c-kenneth'][0]).toMatchObject({ ticketId: t.id });
+    s = as(s, 'allyfe-admin', { type: 'resolveTicket', ticketId: t.id });
+    expect(s.tickets![0].status).toBe('resolved');
+    // Writing again reopens it.
+    s = as(s, 'c-kenneth', { type: 'supportMessage', ticketId: t.id, text: 'He called again.' });
+    expect(s.tickets![0].status).toBe('open');
+  });
+
+  it('works on data saved before support existed', () => {
+    at(T0);
+    const old = seedState(T0);
+    delete old.tickets;
+    const s = as(old, 'v-mile3', { type: 'openTicket', topic: 'payment', text: 'My payment for PO-4142 has not arrived.' });
+    expect(s.tickets).toHaveLength(1);
+    expect(viewFor(old, 'c-kenneth').tickets).toEqual([]);
+  });
+});

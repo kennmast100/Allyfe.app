@@ -346,6 +346,12 @@ export function seedState(now = Date.now()): AppState {
   });
   play('a-joy', { type: 'flagMisdescribed', jobId: 'j-nd1' }, now - 3 * H);
 
+  // SUPPORT (live): a client's complaint, answered once by the admin, with the client writing back.
+  play('c-ngozi', { type: 'openTicket', topic: 'job', jobId: 'j-s2', text: 'The tiler left grout stains on the bathroom door frame and has not answered my calls.' }, now - 5 * H);
+  const help = s.tickets![0].id;
+  play('allyfe-admin', { type: 'supportMessage', ticketId: help, text: 'Sorry about this, Ma. Can you send a photo of the stains? I will call Kunle today.' }, now - 4 * H);
+  play('c-ngozi', { type: 'supportMessage', ticketId: help, text: 'Photo is on my phone, I will add it this evening. He still has not called.' }, now - 1 * H);
+
   // Wallets: clients start from friendly round numbers, with one top-up covering what they paid above.
   for (const [id, start] of Object.entries(START)) {
     const spent = BIG - s.wallets[id];

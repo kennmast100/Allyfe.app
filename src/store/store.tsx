@@ -32,7 +32,9 @@ export type Route =
   | { name: 'wallet' }
   | { name: 'alerts' }
   | { name: 'terms' }
-  | { name: 'me' };
+  | { name: 'me' }
+  | { name: 'support' }
+  | { name: 'ticket'; ticketId: string };
 
 export type RouteName = Route['name'];
 

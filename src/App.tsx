@@ -9,6 +9,7 @@ import { OrderDetail, Orders, RepHome, RepRequest, RepRequests, VendorHome, Vend
 import { Alerts, Comments, Composer, Feed, Me, Offline, OfflineBanner, Terms, Wallet } from './screens/shared';
 import { AuthFlow } from './screens/auth';
 import { AdminCase, AdminHome } from './screens/admin';
+import { HelpButton, SupportHome, TicketChat } from './screens/support';
 
 /** Screens that cannot work without a connection show the Offline screen instead. */
 const NEEDS_NETWORK: Route['name'][] = ['postJob', 'bid', 'quote', 'composer', 'verify', 'rate', 'order', 'profileEdit'];
@@ -74,6 +75,10 @@ function Screen({ route, user }: { route: Route; user: User }) {
       return <Terms />;
     case 'me':
       return <Me />;
+    case 'support':
+      return <SupportHome />;
+    case 'ticket':
+      return <TicketChat ticketId={route.ticketId} key={route.ticketId} />;
   }
 }
 
@@ -135,6 +140,7 @@ export function App() {
         <main className="content" key={user?.id ?? 'out'}>
           {!user ? <AuthFlow /> : !online && NEEDS_NETWORK.includes(route.name) ? <Offline /> : <Screen route={route} user={user} />}
         </main>
+        {user && online && <HelpButton />}
         {user && <BottomNav />}
         {user?.role === 'artisan' && online && <StartDayPopup />}
         <div className={'toast' + (toastMsg ? ' show' : '')} role="status" aria-live="polite">

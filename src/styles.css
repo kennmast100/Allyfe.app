@@ -576,3 +576,12 @@ button.sq.zoomable { position: relative; padding: 0; border: 0; cursor: zoom-in;
 .geo-box .row { align-items: center; gap: 12px; }
 .map-link { display: inline-block; margin-top: 4px; font-weight: 600; color: var(--ink); text-decoration: underline; }
 .geo-box .row > * { flex: 0 0 auto; }
+
+/* help & complaints */
+.help-fab { position: absolute; right: 16px; bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 20; width: 52px; height: 52px; border-radius: 50%; border: 0; background: var(--midnight); color: #fff; display: grid; place-items: center; box-shadow: 0 10px 24px -8px rgba(14, 31, 59, .55); cursor: pointer; }
+.msg.bot { background: #fff; border: 1px solid var(--line); }
+.bot-msgs, .support-msgs { max-height: none; }
+.chips-col { display: grid; gap: 6px; justify-items: end; }
+.chip-btn { border: 1px solid var(--midnight); background: #fff; color: var(--midnight); border-radius: 16px; padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 600; text-align: right; cursor: pointer; max-width: 85%; }
+.help-form { border-top: 1px solid var(--line); padding-top: 8px; }
+.help-ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--sand); color: var(--midnight); flex: 0 0 auto; }

@@ -259,7 +259,25 @@ export type Post = { id: string; authorId: string; image: ImageRef; text: string
 export type TxnKind = 'in' | 'out' | 'hold';
 export type Txn = { id: string; label: string; amount: number; kind: TxnKind; at: number };
 
-export type Alert = { id: string; text: string; at: number; read: boolean; jobId?: string };
+export type Alert = { id: string; text: string; at: number; read: boolean; jobId?: string; ticketId?: string };
+
+/** What a support conversation is about. */
+export type SupportTopic = 'payment' | 'job' | 'artisan' | 'materials' | 'account' | 'other';
+/** One message in a support chat. `from` is the user's id, an admin's id, or 'bot' for Allyfe's automatic replies. */
+export type SupportMessage = { id: string; from: string; text: string; at: number };
+/** A complaint or question to Allyfe: a chat between one user and Allyfe's admins. */
+export type SupportTicket = {
+  id: string;
+  ref: string;
+  userId: string;
+  topic: SupportTopic;
+  /** The job it is about, if any. */
+  jobId?: string;
+  status: 'open' | 'resolved';
+  messages: SupportMessage[];
+  at: number;
+  resolvedAt?: number;
+};
 
 export type AppState = {
   version: number;
@@ -271,5 +289,7 @@ export type AppState = {
   txns: Record<string, Txn[]>;
   alerts: Record<string, Alert[]>;
   favourites: Record<string, string[]>;
+  /** Support chats. Optional so data saved before support existed still loads. */
+  tickets?: SupportTicket[];
   seq: number;
 };

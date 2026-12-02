@@ -138,7 +138,9 @@ describe('admin view', () => {
     const st = seedState(Date.now());
     const v = viewFor(st, 'allyfe-admin');
     expect(v.jobs.map((j) => j.id)).toContain('j-nd1');
-    expect(v.jobs.every((j) => j.misdescribed || j.status === 'disputed' || (j.status === 'completed' && j.rating))).toBe(true);
+    const chatJobs = new Set((st.tickets ?? []).map((t) => t.jobId));
+    expect(v.jobs.every((j) => j.misdescribed || j.status === 'disputed' || chatJobs.has(j.id) || (j.status === 'completed' && j.rating))).toBe(true);
+    expect(v.users['c-ngozi'].phone).not.toBe(''); // wrote to support
     expect(v.users['c-ada'].phone).not.toBe('');
     expect(v.users['a-joy'].phone).not.toBe('');
     expect(v.users['c-kenneth'].phone).toBe('');

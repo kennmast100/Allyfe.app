@@ -111,7 +111,12 @@ export function AdminCase({ job: j }: { job: Job }) {
           {m.decided.outcome === 'artisan' ? `Released ${formatNaira(m.fee)} to ${a?.name}` : `Returned ${formatNaira(m.fee)} to ${c.name}`} · {m.decided.by}, {timeAgo(m.decided.at)} ago. “{m.decided.note}”
         </Notice>
       )}
-      {!m && <Notice>The client raised a concern on this job. Contact both people to settle it.</Notice>}
+      {!m && j.status === 'disputed' && <Notice>The client raised a concern on this job. Contact both people to settle it.</Notice>}
+      {!m && j.status !== 'disputed' && (
+        <Notice tone="info" icon="i">
+          You can see this job because a support conversation is about it.
+        </Notice>
+      )}
       <h3>People</h3>
       <div className="list">
         <PersonRow user={c} sub={<>Client · {c.phone}</>} />

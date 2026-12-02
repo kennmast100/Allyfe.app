@@ -71,6 +71,14 @@ export function viewFor(state: AppState, userId: string | null): AppState {
     if (sp.repId) phoneOk.add(sp.repId);
   };
 
+  // Admins answer support chats: they see who wrote (with their number) and any job a chat is about.
+  const ticketJobs = new Set<string>();
+  if (me?.role === 'admin')
+    for (const t of state.tickets ?? []) {
+      phoneOk.add(t.userId);
+      if (t.jobId) ticketJobs.add(t.jobId);
+    }
+
   for (const j of state.jobs) {
     const sp = j.supply;
     if (me?.role === 'client' && j.clientId === me.id) {
@@ -119,7 +127,7 @@ export function viewFor(state: AppState, userId: string | null): AppState {
         continue;
       }
     }
-    if (me?.role === 'admin' && (j.misdescribed || j.status === 'disputed')) {
+    if (me?.role === 'admin' && (j.misdescribed || j.status === 'disputed' || ticketJobs.has(j.id))) {
       // Allyfe admins settle disputes, so they see the whole job: description, photos, activity and both people's numbers.
       jobs.push(j);
       phoneOk.add(j.clientId);
@@ -161,6 +169,8 @@ export function viewFor(state: AppState, userId: string | null): AppState {
     txns: own(state.txns),
     alerts: own(state.alerts),
     favourites: own(state.favourites),
+    // Support chats: your own; Allyfe admins see every one.
+    tickets: me ? (state.tickets ?? []).filter((t) => me.role === 'admin' || t.userId === me.id) : [],
   };
 }
 

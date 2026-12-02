@@ -1,4 +1,4 @@
-import type { Allocation, Artisan, Category, City, GeoPoint, Job, OfferItem, PurchaseOrder, QuoteLine, Supply, SupplyLine, SupplyOffer, Tier } from './types';
+import type { Allocation, Artisan, Category, City, GeoPoint, Job, SupportTicket, SupportTopic, OfferItem, PurchaseOrder, QuoteLine, Supply, SupplyLine, SupplyOffer, Tier } from './types';
 
 /**
  * The 12 main job roles for the first launch. People pick from this short list;
@@ -621,3 +621,45 @@ export const SUPPLY_STATUS_LABEL: Record<Supply['status'], string> = {
   complete: 'All materials delivered',
   cancelled: 'Cancelled',
 };
+
+/* ---------------- Support: Allyfe's help chat ---------------- */
+
+/** The topics the help bot offers, each with an instant answer before the person sends a complaint to Allyfe. */
+export const SUPPORT_TOPICS: Record<SupportTopic, { label: string; answer: string }> = {
+  payment: {
+    label: 'Payments, wallet or refunds',
+    answer:
+      'Allyfe holds what you pay. Artisans are paid only when you tap Job done, and vendors only for materials you accept. Refunds go straight to your Allyfe wallet. Check Wallet for every payment in and out.',
+  },
+  job: {
+    label: 'A job or the quality of the work',
+    answer:
+      'If the work is not finished, tap Not finished yet on the job page. If you are unhappy with the work, tap Raise a concern there: the money stays with Allyfe until an admin has spoken to you both. If the artisan did not come on the start day, tap “didn\'t show up” for a refund.',
+  },
+  artisan: {
+    label: "An artisan's or vendor's behaviour",
+    answer:
+      'We take conduct seriously. Tell us what happened, when, and on which job. Allyfe keeps the money for that job while we look into it. If you feel unsafe, call the police first (112).',
+  },
+  materials: {
+    label: 'Materials or delivery',
+    answer:
+      'Check each item when it arrives. If something is wrong, tap Refuse on that delivery: the vendor is not paid and takes the goods back. For prices, brands or delivery times, message your Allyfe representative on the job page.',
+  },
+  account: {
+    label: 'My account, sign-in or verification',
+    answer:
+      'Sign-in codes expire after 10 minutes; after 5 wrong tries ask for a new one. Verification is usually reviewed within 24 hours of sending clear photos of every document. Your profile picture can be changed under Account.',
+  },
+  other: {
+    label: 'Something else',
+    answer: 'Tell us what happened in your own words. An Allyfe admin reads every message.',
+  },
+};
+
+/** True while a support chat waits for an Allyfe admin: the last message that wasn't the bot's is the person's own. */
+export const awaitingAllyfe = (t: Pick<SupportTicket, 'status' | 'userId' | 'messages'>) =>
+  t.status === 'open' && [...t.messages].reverse().find((m) => m.from !== 'bot')?.from === t.userId;
+
+/** When Allyfe's admins answer support chats. Shown by the bot when a complaint is sent. */
+export const SUPPORT_HOURS = 'usually within a few hours, 8am to 8pm every day';

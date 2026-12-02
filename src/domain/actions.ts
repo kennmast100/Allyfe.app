@@ -1,4 +1,4 @@
-import type { AppState, Apprentice, HistoryEntry, Artisan, BankDetails, Category, City, Client, GeoPoint, ImageRef, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
+import type { AppState, Apprentice, HistoryEntry, Artisan, BankDetails, Category, City, Client, GeoPoint, ImageRef, SupportTicket, SupportTopic, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
 import {
   CITIES,
   MIN_DESCRIPTION,
@@ -29,6 +29,8 @@ import {
   jobStars,
   MATERIAL_REJECT_REASONS,
   misdescribedSplit,
+  SUPPORT_HOURS,
+  SUPPORT_TOPICS,
   validGeo,
   workmanshipOnly,
 } from './rules';
@@ -135,7 +137,13 @@ export type Action =
   | { type: 'createPost'; image: ImageRef; text: string; stock?: StockItem }
   | { type: 'toggleLike'; postId: string }
   | { type: 'addComment'; postId: string; text: string }
-  | { type: 'markAlertsRead' };
+  | { type: 'markAlertsRead' }
+  /** Any user except an admin: send a complaint or question to Allyfe. */
+  | { type: 'openTicket'; topic: SupportTopic; jobId?: string; text: string }
+  /** The ticket's owner or an Allyfe admin: write in a support chat. */
+  | { type: 'supportMessage'; ticketId: string; text: string }
+  /** The owner or an admin: close a support chat. Writing again reopens it. */
+  | { type: 'resolveTicket'; ticketId: string };
 
 /** Actions that only change this device's session and never go to the server. */
 export const LOCAL_ONLY_ACTIONS: Action['type'][] = ['signIn', 'signOut'];
@@ -179,8 +187,21 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     s.wallets[uid] -= amount;
     txn(uid, label, amount, kind);
   };
-  const alert = (uid: string, text: string, jobId?: string) => {
-    (s.alerts[uid] ??= []).unshift({ id: id('al'), text, at: now, read: false, jobId });
+  const alert = (uid: string, text: string, jobId?: string, ticketId?: string) => {
+    (s.alerts[uid] ??= []).unshift({ id: id('al'), text, at: now, read: false, jobId, ...(ticketId ? { ticketId } : {}) });
+  };
+  const admins = () => Object.values(s.users).filter((u) => u.role === 'admin');
+  const tickets = () => (s.tickets ??= []);
+  const ticket = (ticketId: string) => {
+    const t = tickets().find((x) => x.id === ticketId) || fail('That conversation no longer exists.');
+    const u = me();
+    if (u.role !== 'admin' && t.userId !== u.id) fail('This conversation belongs to someone else.');
+    return t;
+  };
+  const supportText = (raw: string, min = 1) => {
+    const text = raw.trim().slice(0, 1000);
+    if (text.length < min) fail(min > 1 ? 'Tell us a little more so we can help (at least 10 characters).' : 'Type a message.');
+    return text;
   };
   /** `views`: other wording for the client or artisan (null hides the line from them). */
   const log = (j: Job, label: string, by: string, views?: HistoryEntry['views']) => j.history.push({ label, by, at: now, ...(views ? { views } : {}) });
@@ -1084,6 +1105,57 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!action.text.trim()) fail('Write a comment first.');
       p.comments.push({ id: id('cm'), authorId: u.id, text: action.text.trim(), at: now });
       if (p.authorId !== u.id) alert(p.authorId, `${first(u.id)} commented: “${action.text.trim()}”`);
+      break;
+    }
+    case 'openTicket': {
+      const u = me();
+      if (u.role === 'admin') fail('Admins answer support chats; they do not open them.');
+      if (!(action.topic in SUPPORT_TOPICS)) fail('Choose what your message is about.');
+      const text = supportText(action.text, 10);
+      let jobId: string | undefined;
+      if (action.jobId) {
+        const j = job(action.jobId);
+        const mine = j.clientId === u.id || j.artisanId === u.id || j.supply?.repId === u.id || !!j.supply?.orders.some((o) => o.vendorId === u.id) || !!j.supply?.offers.some((o) => o.vendorId === u.id);
+        if (!mine) fail('You can only link a job you are part of.');
+        jobId = j.id;
+      }
+      if (tickets().filter((t) => t.userId === u.id && t.status === 'open').length >= 5) fail('You have 5 open conversations with Allyfe. Reply in one of them, or mark one as resolved.');
+      const t: SupportTicket = { id: id('t'), ref: 'HELP-' + (1001 + tickets().length), userId: u.id, topic: action.topic, ...(jobId ? { jobId } : {}), status: 'open', messages: [], at: now };
+      const j = jobId ? s.jobs.find((x) => x.id === jobId) : undefined;
+      t.messages.push({ id: id('sm'), from: u.id, text, at: now });
+      t.messages.push({
+        id: id('sm'), from: 'bot', at: now,
+        text: `Thanks, ${first(u.id)}. Your message ${t.ref} is with Allyfe${j ? ` (about “${j.title}”)` : ''}. An Allyfe admin will reply here, ${SUPPORT_HOURS}. You'll get an alert when they do. Add anything else below.`,
+      });
+      tickets().unshift(t);
+      admins().forEach((ad) => alert(ad.id, `New support message ${t.ref} from ${u.name} (${u.role}) · ${SUPPORT_TOPICS[t.topic].label}: “${text.length > 80 ? text.slice(0, 77) + '…' : text}”`, undefined, t.id));
+      break;
+    }
+    case 'supportMessage': {
+      const t = ticket(action.ticketId);
+      const u = me();
+      const text = supportText(action.text);
+      t.messages.push({ id: id('sm'), from: u.id, text, at: now });
+      const short = `“${text.length > 80 ? text.slice(0, 77) + '…' : text}”`;
+      if (u.role === 'admin') alert(t.userId, `Allyfe support replied on ${t.ref}: ${short}`, undefined, t.id);
+      else {
+        if (t.status === 'resolved') {
+          t.status = 'open';
+          t.resolvedAt = undefined;
+        }
+        admins().forEach((ad) => alert(ad.id, `${u.name} wrote on ${t.ref}: ${short}`, undefined, t.id));
+      }
+      break;
+    }
+    case 'resolveTicket': {
+      const t = ticket(action.ticketId);
+      const u = me();
+      if (t.status === 'resolved') fail('This conversation is already resolved.');
+      t.status = 'resolved';
+      t.resolvedAt = now;
+      t.messages.push({ id: id('sm'), from: 'bot', at: now, text: `${u.role === 'admin' ? 'Allyfe support' : first(u.id)} marked this as resolved. Write here again any time if you still need help.` });
+      if (u.role === 'admin') alert(t.userId, `Allyfe support marked ${t.ref} as resolved. Reply in the chat if you still need help.`, undefined, t.id);
+      else admins().forEach((ad) => alert(ad.id, `${u.name} marked ${t.ref} as resolved.`, undefined, t.id));
       break;
     }
     case 'markAlertsRead': {

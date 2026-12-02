@@ -3,7 +3,7 @@ import { Avatar, Icon, Logo, Picture, type IconName } from './art';
 import { useApp, type Route } from '../store/store';
 import type { GeoPoint, User } from '../domain/types';
 import { repQueue, vendorQueue } from '../domain/view';
-import { JOB_STATUS_LABEL, JOB_STATUS_TONE, dayKey, journeyIndex, journeySteps, mapLink, validGeo } from '../domain/rules';
+import { JOB_STATUS_LABEL, JOB_STATUS_TONE, dayKey, journeyIndex, journeySteps, mapLink, validGeo, awaitingAllyfe } from '../domain/rules';
 import { MediaError, readPhoto, readVideo } from './media';
 import type { Job } from '../domain/types';
 
@@ -141,6 +141,7 @@ export function BottomNav() {
         : user.role === 'admin'
           ? [
               { label: 'Cases', icon: 'shield', route: { name: 'home' }, badge: state.jobs.filter((j) => j.misdescribed && !j.misdescribed.decided).length },
+              { label: 'Support', icon: 'help', route: { name: 'support' }, badge: (state.tickets ?? []).filter(awaitingAllyfe).length },
               { label: 'Feed', icon: 'feed', route: { name: 'feed' } },
             ]
           : user.role === 'rep'

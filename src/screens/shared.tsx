@@ -299,6 +299,7 @@ export function Alerts() {
       {snapshot.length ? (
         snapshot.map((a) => {
           const job = a.jobId ? state.jobs.find((j) => j.id === a.jobId) : undefined;
+          const ticket = a.ticketId ? (state.tickets ?? []).find((t) => t.id === a.ticketId) : undefined;
           const content = (
             <>
               <i />
@@ -308,8 +309,8 @@ export function Alerts() {
               </div>
             </>
           );
-          return job ? (
-            <button key={a.id} className={'alert' + (a.read ? ' read' : '')} onClick={() => go({ name: 'job', jobId: job.id })}>
+          return job || ticket ? (
+            <button key={a.id} className={'alert' + (a.read ? ' read' : '')} onClick={() => (ticket ? go({ name: 'ticket', ticketId: ticket.id }) : go({ name: 'job', jobId: job!.id }))}>
               {content}
             </button>
           ) : (
@@ -408,6 +409,13 @@ export function Me() {
         </div>
       )}
       <div className="list">
+        {user.role !== 'admin' && (
+          <button className="card menu-row" onClick={() => go({ name: 'support' })}>
+            <Icon name="help" size={20} />
+            <span className="grow">Help & complaints</span>
+            <Icon name="chev" size={14} />
+          </button>
+        )}
         <button className="card menu-row" onClick={() => go({ name: 'wallet' })}>
           <Icon name="wallet" size={20} />
           <span className="grow">Wallet</span>
