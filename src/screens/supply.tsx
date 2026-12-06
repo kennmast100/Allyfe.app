@@ -11,6 +11,7 @@ import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, clientFeePercent, combine
 import type { SupplyOption } from '../domain/rules';
 import { repQueue, vendorQueue, vendorRecord } from '../domain/view';
 import type { Job, PurchaseOrder, Rep, Supply, SupplyOffer, Vendor } from '../domain/types';
+import { PayHow } from './client';
 import { useApp } from '../store/store';
 
 const PO_LABEL: Record<PurchaseOrder['status'], string> = {
@@ -418,12 +419,8 @@ export function SupplyPanel({ job, viewer }: { job: Job; viewer: 'client' | 'art
                 )}{' '}
                 Allyfe holds the money and pays each vendor only when you confirm their delivery.
               </p>
-              <div className="small">Wallet balance: {formatNaira(wallet)}</div>
-              {p.due > wallet ? (
-                <button className="btn orange" onClick={() => dispatch({ type: 'topUp', amount: Math.ceil((p.due - wallet) / 10000) * 10000 }, 'Wallet topped up.')}>
-                  Top up {formatNaira(Math.ceil((p.due - wallet) / 10000) * 10000)}
-                </button>
-              ) : (
+              {p.due > 0 && <PayHow due={p.due} wallet={wallet} />}
+              {(
                 <button
                   className="btn primary"
                   onClick={() =>

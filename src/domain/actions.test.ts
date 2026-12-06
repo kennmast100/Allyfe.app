@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DomainError, reduce, type Action, type BidDraft, type JobDraft } from './actions';
 import { seedState } from './seed';
 import { viewFor } from './view';
-import { addRating, billableMaterials, combineOffers, journeyIndex, journeySteps, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
+import { CLIENT_WALLET_MAX, addRating, billableMaterials, combineOffers, journeyIndex, journeySteps, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
 import type { AppState, Artisan, Job } from './types';
 
 // Monday 2 Nov 2026, 09:00 local time.
@@ -11,6 +11,17 @@ let clock = T0;
 const at = (t: number) => (clock = t);
 const run = (s: AppState, ...actions: Action[]) => actions.reduce((acc, a) => reduce(acc, a, (clock += 1000)), s);
 const as = (s: AppState, userId: string, ...actions: Action[]) => run(s, { type: 'signIn', userId }, ...actions);
+
+/**
+ * A client's money as if Allyfe still had top-ups: a starting balance, plus everything credited to them,
+ * minus everything they paid into Allyfe. Clients now pay each job exactly and keep only small balances,
+ * so this checks the same amounts whatever was paid by card or sent back to it.
+ */
+const CLIENT_START: Record<string, number> = { 'c-kenneth': 400000, 'c-ada': 300000, 'c-tolu': 150000, 'c-ngozi': 500000 };
+const flow = (st: AppState, uid: string) =>
+  // 'out' lines on a client's list are records (money released to others, or sent back to their card), not wallet moves.
+  (st.txns[uid] ?? []).reduce((n, x) => n + (x.kind === 'in' ? x.amount : x.kind === 'hold' ? -x.amount : 0), 0);
+const bal = (st: AppState, uid: string) => (CLIENT_START[uid] ?? 0) + flow(st, uid) - flow(seedState(T0), uid);
 
 const WED = '2026-11-04';
 const draft = (over: Partial<JobDraft> = {}): JobDraft => ({
@@ -113,7 +124,7 @@ describe('posting', () => {
   it('posts without payment and alerts only matching artisans in the same city', () => {
     const { s, job } = posted();
     expect(job.status).toBe('open');
-    expect(s.wallets['c-kenneth']).toBe(400000);
+    expect(bal(s, 'c-kenneth')).toBe(400000);
     expect(s.alerts['a-ibrahim']?.[0].text).toMatch(/New plumbing job in Port Harcourt/);
     expect(s.alerts['a-femi']).toBeUndefined(); // Lagos plumber
     expect((s.alerts['a-emeka'] ?? []).some((a) => a.jobId === job.id)).toBe(false); // woodworker
@@ -157,7 +168,7 @@ describe('the full journey', () => {
     expect(J(s, job.id).status).toBe('awarded');
     // Accepting costs nothing yet: market vendors still have to price the materials.
     expect(J(s, job.id).escrow).toBe(0);
-    expect(s.wallets['c-kenneth']).toBe(400000);
+    expect(bal(s, 'c-kenneth')).toBe(400000);
     const sp = J(s, job.id).supply!;
     expect(sp).toMatchObject({ status: 'sourcing', repId: 'r-ifeoma' });
     expect(sp.lines.map((l) => [l.key, l.qty])).toEqual([['pl-shower', 1], ['pl-ptfe', 2], ['custom:silicone sealant', 1]]);
@@ -171,7 +182,7 @@ describe('the full journey', () => {
     expect(J(s, job.id).supply!.plan).toMatchObject({ total: 28100, allyfeFee: 2405, due: 50505, needsArtisan: false });
     expect(s.alerts['c-kenneth'][0].text).toMatch(/pay ₦50,505/i);
     s = as(s, 'c-kenneth', { type: 'clientReviewSupply', jobId: job.id, ok: true, note: '' });
-    expect(s.wallets['c-kenneth']).toBe(400000 - 50505);
+    expect(bal(s, 'c-kenneth')).toBe(400000 - 50505);
     expect(J(s, job.id).escrow).toBe(50505);
     const po = J(s, job.id).supply!.orders[0];
     expect(po).toMatchObject({ vendorId: 'v-oilmill', status: 'issued' });
@@ -229,11 +240,11 @@ describe('the full journey', () => {
 
   it('applies the 10% rule to the service fee; only an admin releases it; the materials stay with the client', () => {
     let { s, job } = delivered();
-    const before = s.wallets['c-kenneth'];
+    const before = bal(s, 'c-kenneth');
     const ibrahim = seedState(T0).wallets['a-ibrahim'];
     s = as(s, 'a-ibrahim', { type: 'flagMisdescribed', jobId: job.id });
     expect(s.jobs[0].status).toBe('not_as_described');
-    expect(s.wallets['c-kenneth']).toBe(before + 18000 + 1000); // 90% of the workmanship, plus Allyfe's fee on it
+    expect(bal(s, 'c-kenneth')).toBe(before + 18000 + 1000); // 90% of the workmanship, plus Allyfe's fee on it
     expect(s.wallets['a-ibrahim']).toBe(ibrahim); // the 10% is held, not paid
     expect(s.jobs[0]).toMatchObject({ escrow: 2000, misdescribed: { fee: 2000 } });
     expect(s.alerts['allyfe-admin'][0].text).toMatch(/not as described/);
@@ -249,9 +260,9 @@ describe('the full journey', () => {
     let { s, job } = delivered();
     s = as(s, 'a-ibrahim', { type: 'flagMisdescribed', jobId: job.id });
     s = as(s, 'c-kenneth', { type: 'raiseConcern', jobId: job.id });
-    const before = s.wallets['c-kenneth'];
+    const before = bal(s, 'c-kenneth');
     s = as(s, 'allyfe-admin', { type: 'decideMisdescribed', jobId: job.id, release: false, note: 'The job matched the description.' });
-    expect(s.wallets['c-kenneth'] - before).toBe(2000);
+    expect(bal(s, 'c-kenneth') - before).toBe(2000);
     expect(s.jobs[0]).toMatchObject({ status: 'not_as_described', escrow: 0, misdescribed: { decided: { outcome: 'client' } } });
   });
 });
@@ -266,7 +277,7 @@ describe('no-shows', () => {
     expect(ib.ratingCount).toBe(81);
     expect(ib.rating).toBeCloseTo((4.8 * 80 + 1) / 81, 2);
     s = as(s, 'c-kenneth', { type: 'requestRefund', jobId: job.id });
-    expect(s.wallets['c-kenneth']).toBe(400000 - 28100 - 1405); // only the materials (and Allyfe's fee on them) are kept
+    expect(bal(s, 'c-kenneth')).toBe(400000 - 28100 - 1405); // only the materials (and Allyfe's fee on them) are kept
     expect(s.jobs[0].status).toBe('refunded');
   });
 
@@ -287,9 +298,9 @@ describe('no-shows', () => {
       jobId: job.id,
       bid: bid({ day, serviceFee: 25000, lines: [{ key: 'pl-shower', name: '', unit: '', unitPrice: 0, qty: 1 }, { key: 'pl-elbow', name: '', unit: '', unitPrice: 0, qty: 2 }] }),
     });
-    const walletBefore = s.wallets['c-kenneth'];
+    const walletBefore = bal(s, 'c-kenneth');
     s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: s.jobs[0].bids.find((b) => b.artisanId === 'a-femi')!.id });
-    expect(s.wallets['c-kenneth']).toBe(walletBefore);
+    expect(bal(s, 'c-kenneth')).toBe(walletBefore);
     expect(s.jobs[0].supply!.lines.map((l) => [l.key, l.qty])).toEqual([['pl-elbow', 2]]);
     // Elbows priced at 300 each: 600 + 25,000 workmanship − 20,000 already held = 5,600 to pay.
     s = offerAll(s, job.id, 'v-oilmill');
@@ -297,7 +308,7 @@ describe('no-shows', () => {
     // 600 + 25,000 − 20,000 held = 5,600, plus the 5% fee (280).
     expect(s.jobs[0].supply!.plan!.due).toBe(5880);
     s = as(s, 'c-kenneth', { type: 'clientReviewSupply', jobId: job.id, ok: true, note: '' });
-    expect(s.wallets['c-kenneth']).toBe(walletBefore - 5880);
+    expect(bal(s, 'c-kenneth')).toBe(walletBefore - 5880);
   });
 
   it('refunds the difference when the new artisan costs less', () => {
@@ -306,9 +317,9 @@ describe('no-shows', () => {
     s = as(s, 'c-kenneth', { type: 'reportNoShow', jobId: job.id }, { type: 'chooseAnotherArtisan', jobId: job.id });
     (s.users['a-femi'] as Artisan).city = 'Port Harcourt';
     s = as(s, 'a-femi', { type: 'submitBid', jobId: job.id, bid: bid({ day: s.jobs[0].preferredDays[0], serviceFee: 15000, lines: [{ key: 'pl-shower', name: '', unit: '', unitPrice: 0, qty: 1 }] }) });
-    const walletBefore = s.wallets['c-kenneth'];
+    const walletBefore = bal(s, 'c-kenneth');
     s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: s.jobs[0].bids.find((b) => b.artisanId === 'a-femi')!.id });
-    expect(s.wallets['c-kenneth']).toBe(walletBefore + 5000);
+    expect(bal(s, 'c-kenneth')).toBe(walletBefore + 5000);
     expect(s.jobs[0].status).toBe('ready'); // everything needed is already on site
   });
 
@@ -317,7 +328,7 @@ describe('no-shows', () => {
     s = offerAll(s, job.id, 'v-oilmill');
     s = approveAndOrder(s, job.id, 'single', 'v-oilmill');
     s = as(s, 'c-kenneth', { type: 'requestRefund', jobId: job.id });
-    expect(s.wallets['c-kenneth']).toBe(400000);
+    expect(bal(s, 'c-kenneth')).toBe(400000);
     expect(J(s, job.id).supply!.orders[0].status).toBe('cancelled');
     expect(J(s, job.id).supply!.status).toBe('cancelled');
     expect(s.alerts['v-oilmill'][0].text).toMatch(/don't send/);
@@ -338,8 +349,8 @@ describe('Allyfe Supply demo data', () => {
     expect(J(s, 'j-v6').supply!.plan).toMatchObject({ total: 125000, due: 125000 + 45000 + 8500, allyfeFee: 8500, substitutions: 1, needsArtisan: true });
     expect(J(s, 'j-v6').supply!.plan!.artisanOkAt).toBeUndefined(); // Kenneth can approve the substitute himself
     expect(J(s, 'j-v4').escrow).toBe(70000 + 3500); // only the workmanship and Allyfe's 5% fee on it are left
-    expect(s.wallets['c-kenneth']).toBe(400000);
-    expect(s.wallets['c-ada']).toBe(300000);
+    expect(bal(s, 'c-kenneth')).toBe(400000);
+    expect(bal(s, 'c-ada')).toBe(300000);
   });
 
   it('lets every demo request carry on', () => {
@@ -372,8 +383,8 @@ describe('sample projects', () => {
     expect(s2.history.some((h) => /substitutes are technically suitable/.test(h.label))).toBe(true);
     expect(s2.history.some((h) => /Supervisor approved/.test(h.label))).toBe(true);
     expect(s.wallets['a-kunle'] - 120000).toBe(162000); // 180,000 less the 10% Premium fee
-    expect(s.wallets['c-tolu']).toBe(150000);
-    expect(s.wallets['c-ngozi']).toBe(500000);
+    expect(bal(s, 'c-tolu')).toBe(150000);
+    expect(bal(s, 'c-ngozi')).toBe(500000);
   });
 });
 
@@ -398,7 +409,7 @@ describe('combined quotation demo', () => {
     const plan = J(s, 'j-c1').supply!.plan!;
     // 131,500 materials + 4,000 delivery + 40,000 workmanship = 175,500; + 5% = 8,775.
     expect(plan).toMatchObject({ kind: 'combined', total: 135500, allyfeFee: 8775, due: 184275 });
-    s = as(s, 'c-tolu', { type: 'topUp', amount: 50000 }, { type: 'clientReviewSupply', jobId: 'j-c1', ok: true, note: '' });
+    s = as(s, 'c-tolu', { type: 'clientReviewSupply', jobId: 'j-c1', ok: true, note: '' });
     const orders = J(s, 'j-c1').supply!.orders;
     expect(orders.map((o) => [o.vendorId, o.lines.map((l) => l.qty)])).toEqual([['v-wuse', [2, 2, 3]], ['v-utako', [2, 2, 1]]]);
     // Each vendor sees only its own order and prices.
@@ -413,7 +424,7 @@ describe('refusing a combined delivery', () => {
     at(T0);
     let s = seedState(T0);
     s = as(s, 'r-halima', { type: 'recommendPlan', jobId: 'j-c1', kind: 'combined', vendorIds: ['v-wuse', 'v-utako'], deliveryFee: 4000 });
-    s = as(s, 'c-tolu', { type: 'topUp', amount: 50000 }, { type: 'clientReviewSupply', jobId: 'j-c1', ok: true, note: '' });
+    s = as(s, 'c-tolu', { type: 'clientReviewSupply', jobId: 'j-c1', ok: true, note: '' });
     const [w, u] = J(s, 'j-c1').supply!.orders;
     s = as(s, 'v-wuse', { type: 'confirmPO', jobId: 'j-c1', poId: w.id, confirmed: {} });
     s = as(s, 'v-utako', { type: 'confirmPO', jobId: 'j-c1', poId: u.id, confirmed: {} });
@@ -497,7 +508,7 @@ describe('Allyfe Supply rules', () => {
     let { s, job } = awarded();
     s = offerAll(s, job.id, 'v-oilmill');
     s = as(s, 'c-kenneth', { type: 'requestRefund', jobId: job.id });
-    expect(s.wallets['c-kenneth']).toBe(400000);
+    expect(bal(s, 'c-kenneth')).toBe(400000);
     expect(J(s, job.id)).toMatchObject({ status: 'refunded', escrow: 0 });
     expect(J(s, job.id).supply!.status).toBe('cancelled');
   });
@@ -508,7 +519,7 @@ describe('Allyfe Supply rules', () => {
     s = as(s, 'r-ifeoma', { type: 'recommendPlan', jobId: job.id, kind: 'single', vendorId: 'v-oilmill' });
     s = as(s, 'c-kenneth', { type: 'clientReviewSupply', jobId: job.id, ok: false, note: 'Too dear' });
     expect(J(s, job.id).supply).toMatchObject({ status: 'sourcing', plan: undefined });
-    expect(s.wallets['c-kenneth']).toBe(400000);
+    expect(bal(s, 'c-kenneth')).toBe(400000);
     expect(s.alerts['r-ifeoma'][0].text).toMatch(/Too dear/);
   });
 
@@ -529,9 +540,9 @@ describe('Allyfe Supply rules', () => {
     expect(s.alerts['a-ibrahim'][0].text).toMatch(/Substitute in the vendor list/);
     expect(() => as(s, 'c-kenneth', { type: 'clientReviewSupply', jobId: job.id, ok: true, note: '' })).toThrow(/artisan has to confirm/);
     s = as(s, 'a-ibrahim', { type: 'artisanReviewSupply', jobId: job.id, ok: true, note: '' });
-    const before = s.wallets['c-kenneth'];
+    const before = bal(s, 'c-kenneth');
     s = as(s, 'c-kenneth', { type: 'clientReviewSupply', jobId: job.id, ok: true, note: '' });
-    expect(s.wallets['c-kenneth']).toBe(before - 52605);
+    expect(bal(s, 'c-kenneth')).toBe(before - 52605);
     expect(J(s, job.id).supply!.orders[0].lines[0]).toMatchObject({ substitute: 'Shower mixer, Grohe', unitPrice: 27000 });
   });
 
@@ -604,9 +615,9 @@ describe('Allyfe Supply rules', () => {
     const po2 = J(s, job.id).supply!.orders[1];
     s = as(s, 'v-mile3', { type: 'confirmPO', jobId: job.id, poId: po2.id, confirmed: {} });
     s = as(s, 'r-ifeoma', { type: 'dispatchPO', jobId: job.id, poId: po2.id, waybill: 'Rider' }); // Allyfe picks it up
-    const before = s.wallets['c-kenneth'];
+    const before = bal(s, 'c-kenneth');
     s = as(s, 'c-kenneth', { type: 'receivePO', jobId: job.id, poId: po2.id, received: {} });
-    expect(s.wallets['c-kenneth']).toBe(before + 105); // ₦100 saved plus the 5% fee on it
+    expect(bal(s, 'c-kenneth')).toBe(before + 105); // ₦100 saved plus the 5% fee on it
     expect(J(s, job.id).supply!.refunded).toBe(105);
     expect(J(s, job.id).escrow).toBe(21000);
     expect(J(s, job.id).deliveredMaterials.find((m) => m.key === 'pl-ptfe')).toMatchObject({ qty: 2, unitPrice: 250 });
@@ -661,7 +672,7 @@ describe('Allyfe fee', () => {
     s = as(s, 'c-kenneth', { type: 'completeJob', jobId: job.id });
     expect(s.wallets['a-ibrahim']).toBe(before + 27000);
     expect(s.wallets['allyfe'] - seedState(T0).wallets['allyfe']).toBe(3000 + 2100);
-    expect(s.wallets['c-kenneth']).toBe(400000 - 30000 - 2100); // workmanship plus the 7% Allyfe service fee
+    expect(bal(s, 'c-kenneth')).toBe(400000 - 30000 - 2100); // workmanship plus the 7% Allyfe service fee
   });
 });
 
@@ -961,5 +972,35 @@ describe('supervisors', () => {
     const other = viewFor(s, 'c-kenneth').users['s-sunday'];
     expect(other.role === 'supervisor' && other.formerArtisan?.bank).toBe('');
     expect(other.phone).toBe('');
+  });
+});
+
+describe('client payments', () => {
+  it('charge exactly what is due, using any small wallet balance first', () => {
+    let { s, job } = posted();
+    s.wallets['c-kenneth'] = 5000;
+    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [] }) });
+    s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: J(s, job.id).bids[0].id });
+    // 20,000 workmanship + 5% fee = 21,000: 5,000 from the wallet and 16,000 by card.
+    expect(s.wallets['c-kenneth']).toBe(0);
+    expect(s.txns['c-kenneth'][0]).toMatchObject({ amount: 21000, kind: 'hold' });
+    expect(s.txns['c-kenneth'][0].label).toMatch(/₦5,000 from wallet, ₦16,000 by card/);
+    expect(J(s, job.id).escrow).toBe(21000);
+  });
+  it('keep only a small balance: bigger refunds go back to the card or account', () => {
+    let { s, job } = awarded();
+    s = offerAll(s, job.id, 'v-oilmill');
+    s = approveAndOrder(s, job.id, 'single', 'v-oilmill');
+    s = as(s, 'c-kenneth', { type: 'requestRefund', jobId: job.id });
+    expect(s.wallets['c-kenneth']).toBe(CLIENT_WALLET_MAX);
+    expect(s.txns['c-kenneth'][0]).toMatchObject({ kind: 'out', label: 'Sent back to the card or account you paid with' });
+    s = as(s, 'c-kenneth', { type: 'withdraw', amount: CLIENT_WALLET_MAX });
+    expect(s.wallets['c-kenneth']).toBe(0);
+  });
+  it('have no top-ups', () => {
+    at(T0);
+    expect(() => as(seedState(T0), 'c-kenneth', { type: 'topUp', amount: 100000 } as unknown as Action)).toThrow();
+    expect(Object.values(seedState(T0).wallets).length).toBeGreaterThan(0);
+    for (const id of Object.keys(CLIENT_START)) expect(seedState(T0).wallets[id]).toBeLessThanOrEqual(CLIENT_WALLET_MAX);
   });
 });

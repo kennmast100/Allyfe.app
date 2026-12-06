@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Avatar, Icon, Logo, Picture, SCENE_KEYS } from '../components/art';
 import { BackBar, Empty, Lightbox, MediaInput, Stars, TopBar, VTick, timeAgo } from '../components/ui';
-import { formatNaira } from '../domain/rules';
+import { formatNaira, CLIENT_WALLET_MAX } from '../domain/rules';
 import type { Artisan, User } from '../domain/types';
 import { useApp } from '../store/store';
 
@@ -241,23 +241,28 @@ export function Wallet() {
         <div className="bal">{formatNaira(bal)}</div>
         {held > 0 && <div className="esc">{user.role === 'client' ? `${formatNaira(held)} held by Allyfe for your active jobs` : `${formatNaira(held)} on the way when clients confirm`}</div>}
         <div className="row mt12">
-          {user.role === 'client' && (
-            <button className="btn orange sm" onClick={() => dispatch({ type: 'topUp', amount: amt || 100000 }, `${formatNaira(amt || 100000)} added to your wallet.`) && setAmount('')}>
-              Top up {amt ? formatNaira(amt) : '₦100,000'}
+          {user.role === 'client' ? (
+            <button className="btn sm ghost-light" disabled={!bal} onClick={() => dispatch({ type: 'withdraw', amount: bal }, `${formatNaira(bal)} sent back to the card or account you paid with.`)}>
+              Send {formatNaira(bal)} back to my card or account
+            </button>
+          ) : (
+            <button className="btn sm ghost-light" disabled={!bal} onClick={() => dispatch({ type: 'withdraw', amount: amt || bal }, `${formatNaira(amt || bal)} sent to ${bank}.`) && setAmount('')}>
+              Withdraw {amt ? formatNaira(amt) : 'all'} to bank
             </button>
           )}
-          <button className="btn sm ghost-light" disabled={!bal} onClick={() => dispatch({ type: 'withdraw', amount: amt || bal }, `${formatNaira(amt || bal)} sent to ${bank}.`) && setAmount('')}>
-            Withdraw {amt ? formatNaira(amt) : 'all'} to bank
-          </button>
         </div>
       </div>
-      <label className="f" htmlFor="amt">
-        Amount <em>(optional)</em>
-      </label>
-      <input id="amt" type="text" inputMode="numeric" placeholder="₦0" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      {user.role !== 'client' && (
+        <>
+          <label className="f" htmlFor="amt">
+            Amount <em>(optional)</em>
+          </label>
+          <input id="amt" type="text" inputMode="numeric" placeholder="₦0" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </>
+      )}
       <p className="small mt10">
         {user.role === 'client'
-          ? 'Money you pay for a job is held by Allyfe and released only when you tap Work completed.'
+          ? `You pay for each job when you accept it, by card or bank transfer: exactly what is due, no top-ups. Allyfe holds it and pays the artisan only when you tap Job done. Small savings or refunds (up to ${formatNaira(CLIENT_WALLET_MAX)}) stay here and are used first next time; anything more goes straight back to the card or account you paid with.`
           : user.role === 'artisan'
             ? `Job payments land here when the client confirms. Withdraw to ${bank}.`
             : `Materials payments land here when the client confirms delivery. Withdraw to ${bank}.`}
@@ -507,7 +512,7 @@ export function Terms() {
         <h4>7. If the artisan doesn’t show up</h4>
         <p>From the scheduled day you can report a no-show. The artisan receives a 1★ rating for that job, which counts in their average. You then choose:</p>
         <ul>
-          <li><b>Refund:</b> everything Allyfe still holds is returned to your wallet. <b>Money for materials already delivered is not refunded</b>; the materials stay with you.</li>
+          <li><b>Refund:</b> everything Allyfe still holds is refunded: small amounts (up to ₦20,000) stay in your wallet for your next job, the rest goes back to the card or account you paid with. <b>Money for materials already delivered is not refunded</b>; the materials stay with you.</li>
           <li><b>Another artisan:</b> new artisans bid. Materials already at your home are taken off the new quotation, and the money still held counts toward it. You pay any extra or get the difference back.</li>
         </ul>
         <h4>8. Cancelling before delivery</h4>

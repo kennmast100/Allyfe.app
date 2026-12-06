@@ -54,6 +54,18 @@ export const clientFee = (amount: number, tier: Tier) => (amount > 0 ? Math.roun
 export const clientFeePercent = (tier: Tier) => `${Math.round(CLIENT_FEE_RATES[tier] * 100)}%`;
 
 /**
+ * Clients pay for each job exactly when it is due; there are no free top-ups. Small amounts (savings and
+ * refunds) may stay in the wallet up to this balance and are used first next time. Anything above it goes
+ * straight back to the card or account the client paid with, so no large sums sit in Allyfe wallets.
+ */
+export const CLIENT_WALLET_MAX = 20_000;
+/** How a payment is split: the wallet balance first, the rest by card or bank transfer (Paystack). */
+export function payBreakdown(due: number, wallet: number) {
+  const fromWallet = Math.max(0, Math.min(wallet, due));
+  return { fromWallet, byCard: Math.max(0, due - fromWallet) };
+}
+
+/**
  * Trades whose quotations are workmanship only: no materials list, no vendors, no representative.
  * Cleaners and every lifestyle essential bring their own supplies and include them in their fee.
  */
@@ -656,7 +668,7 @@ export const SUPPORT_TOPICS: Record<SupportTopic, { label: string; answer: strin
   payment: {
     label: 'Payments, wallet or refunds',
     answer:
-      'Allyfe holds what you pay. Artisans are paid only when you tap Job done, and vendors only for materials you accept. Refunds go straight to your Allyfe wallet. Check Wallet for every payment in and out.',
+      'Allyfe holds what you pay. Artisans are paid only when you tap Job done, and vendors only for materials you accept. You pay each job exactly by card or bank transfer; there are no top-ups. Refunds go back to the card or account you paid with (small amounts up to ₦20,000 stay in your wallet for your next job). Check Wallet for every payment in and out.',
   },
   job: {
     label: 'A job or the quality of the work',

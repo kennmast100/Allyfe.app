@@ -14,6 +14,7 @@ import {
   categoriesIn,
   tiersFor,
   workmanshipOnly,
+  payBreakdown,
   TIER_FEATURES,
   WORK_OPTIONS,
   bidCharge,
@@ -909,7 +910,7 @@ export function ClientJob({ job: j }: { job: Job }) {
             {j.status !== 'materials_on_the_way' && <b>{dayLabel(j.scheduledDay!)}</b>}
           </p>
           {j.status === 'awarded' && (
-            <button className="btn secondary" onClick={() => confirm(anyPaid ? 'Cancel and refund everything not yet delivered?' : j.escrow ? 'Cancel and get a full refund? Nothing has been delivered yet.' : 'Cancel this job? You have not paid anything yet.') && dispatch({ type: 'requestRefund', jobId: j.id }, 'Cancelled. Your money is back in your wallet.')}>
+            <button className="btn secondary" onClick={() => confirm(anyPaid ? 'Cancel and refund everything not yet delivered?' : j.escrow ? 'Cancel and get a full refund? Nothing has been delivered yet.' : 'Cancel this job? You have not paid anything yet.') && dispatch({ type: 'requestRefund', jobId: j.id }, 'Cancelled. Your refund is on its way back to the card or account you paid with.')}>
               {anyPaid ? 'Cancel and refund the rest' : j.escrow ? 'Cancel and get a full refund' : 'Cancel this job'}
             </button>
           )}
@@ -1021,10 +1022,10 @@ export function ClientJob({ job: j }: { job: Job }) {
           <div className="card option">
             <b className="t14">Request a refund</b>
             <p className="small m0">
-              Get {formatNaira(j.escrow)} back to your wallet.
+              Get {formatNaira(j.escrow)} back.
               {delivered ? ` The ${formatNaira(delivered)} of delivered materials is not refundable; they stay with you.` : ''}
             </p>
-            <button className="btn secondary mt8" onClick={() => confirm(`Refund ${formatNaira(j.escrow)} to your wallet and close this job?`) && dispatch({ type: 'requestRefund', jobId: j.id }, 'Refunded to your wallet.')}>
+            <button className="btn secondary mt8" onClick={() => confirm(`Refund ${formatNaira(j.escrow)} and close this job?`) && dispatch({ type: 'requestRefund', jobId: j.id }, 'Refunded back to the card or account you paid with.')}>
               Refund {formatNaira(j.escrow)}
             </button>
           </div>
@@ -1045,7 +1046,7 @@ export function ClientJob({ job: j }: { job: Job }) {
             {j.misdescribed?.decided
               ? j.misdescribed.decided.outcome === 'artisan'
                 ? `An Allyfe admin paid ${af} the ${formatNaira(j.misdescribed.fee)} visit fee (10%). Reason: “${j.misdescribed.decided.note}”`
-                : `An Allyfe admin returned the ${formatNaira(j.misdescribed.fee)} visit fee to your wallet. Reason: “${j.misdescribed.decided.note}”`
+                : `An Allyfe admin returned the ${formatNaira(j.misdescribed.fee)} visit fee to you. Reason: “${j.misdescribed.decided.note}”`
               : `Allyfe holds ${formatNaira(ms.artisan)} (10%) until an admin checks the job; it goes to ${af} only if the admin agrees.`}
           </p>
           <button className="btn secondary" onClick={() => go({ name: 'postJob', category: j.category })}>
@@ -1064,7 +1065,7 @@ export function ClientJob({ job: j }: { job: Job }) {
       focus = (
         <div className="focus">
           <h4>Refunded</h4>
-          <p>The money held for this job went back to your wallet{j.deliveredMaterials.length ? ', except the delivered materials, which stay with you' : ''}.</p>
+          <p>The money held for this job was refunded to you{j.deliveredMaterials.length ? ', except the delivered materials, which stay with you' : ''}.</p>
         </div>
       );
       break;
@@ -1183,23 +1184,18 @@ export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
           </div>
         )}
         <div className="tot">
-          <span>{c.due >= 0 ? 'To pay now' : 'Returned to your wallet'}</span>
+          <span>{c.due >= 0 ? 'To pay now' : 'Refunded to you'}</span>
           <span>{formatNaira(Math.abs(c.due))}</span>
         </div>
-        <div className="small">Wallet balance: {formatNaira(bal)}</div>
+        {c.due > 0 && <PayHow due={c.due} wallet={bal} />}
       </div>
       )}
-      {c.due > bal && <Notice>Your wallet needs {formatNaira(c.due - bal)} more. Top up first.</Notice>}
       {c.payNow && (
         <Notice tone="info" icon="i">
           Allyfe holds the money. {af} is paid only when you tap <b>Job done</b>.
         </Notice>
       )}
-      {c.due > bal ? (
-        <button className="btn orange" onClick={() => dispatch({ type: 'topUp', amount: Math.ceil((c.due - bal) / 10000) * 10000 }, 'Wallet topped up.')}>
-          Top up {formatNaira(Math.ceil((c.due - bal) / 10000) * 10000)}
-        </button>
-      ) : (
+      {(
         <button
           className="btn primary"
           onClick={() => {
@@ -1298,5 +1294,17 @@ export function RateJob({ jobId }: { jobId: string }) {
         Later
       </button>
     </>
+  );
+}
+
+/** How a payment is made: any small wallet balance first, the rest by card or bank transfer. */
+export function PayHow({ due, wallet }: { due: number; wallet: number }) {
+  const { fromWallet, byCard } = payBreakdown(due, wallet);
+  return (
+    <div className="small mt6">
+      {fromWallet > 0 && <>{formatNaira(fromWallet)} from your wallet{byCard > 0 ? ' + ' : '. '}</>}
+      {byCard > 0 && <>{formatNaira(byCard)} by card or bank transfer. </>}
+      You pay exactly this amount; nothing extra is kept in your wallet.
+    </div>
   );
 }

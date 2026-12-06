@@ -34,6 +34,8 @@ import {
   SUPPORT_HOURS,
   SUPPORT_TOPICS,
   validGeo,
+  CLIENT_WALLET_MAX,
+  payBreakdown,
   workmanshipOnly,
 } from './rules';
 import { seedState } from './seed';
@@ -88,7 +90,6 @@ export type Action =
   | { type: 'signOut' }
   | { type: 'reset' }
   | { type: 'toggleFavourite'; artisanId: string }
-  | { type: 'topUp'; amount: number }
   | { type: 'withdraw'; amount: number }
   | { type: 'postJob'; draft: JobDraft }
   | { type: 'cancelJob'; jobId: string }
@@ -190,10 +191,27 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     if (amount <= 0) return;
     s.wallets[uid] = (s.wallets[uid] ?? 0) + amount;
     txn(uid, label, amount, 'in');
+    // Clients keep only a small balance; the rest goes back to the card or account they paid with.
+    const extra = s.users[uid]?.role === 'client' ? s.wallets[uid] - CLIENT_WALLET_MAX : 0;
+    if (extra > 0) {
+      s.wallets[uid] -= extra;
+      txn(uid, 'Sent back to the card or account you paid with', extra, 'out');
+    }
+  };
+  /**
+   * A client pays exactly what is due: their (small) wallet balance first, the rest by card or bank transfer.
+   * The whole amount is held by Allyfe for the job.
+   */
+  const pay = (uid: string, amount: number, label: string) => {
+    if (amount <= 0) return;
+    const { fromWallet, byCard } = payBreakdown(amount, s.wallets[uid] ?? 0);
+    s.wallets[uid] = (s.wallets[uid] ?? 0) - fromWallet;
+    const how = fromWallet && byCard ? ` (${formatNaira(fromWallet)} from wallet, ${formatNaira(byCard)} by card or transfer)` : fromWallet ? ' (from wallet)' : '';
+    txn(uid, label + how, amount, 'hold');
   };
   const debit = (uid: string, amount: number, label: string, kind: TxnKind = 'out') => {
     if (amount <= 0) return;
-    if ((s.wallets[uid] ?? 0) < amount) fail(`Your wallet needs ${formatNaira(amount - (s.wallets[uid] ?? 0))} more. Top up and try again.`);
+    if ((s.wallets[uid] ?? 0) < amount) fail(`Your wallet has only ${formatNaira(s.wallets[uid] ?? 0)}.`);
     s.wallets[uid] -= amount;
     txn(uid, label, amount, kind);
   };
@@ -291,7 +309,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       j.status = 'ready';
       log(j, `All materials delivered and reconciled${sp.refunded ? ` · ${formatNaira(sp.refunded)} savings returned to client` : ''}`, 'Allyfe Supply', { artisan: 'All materials delivered to the site' });
       alert(j.artisanId!, `All materials for “${j.title}” are at the client's home. Go and start work on ${j.scheduledDay}. Address: ${j.addr}.`, j.id);
-      if (sp.refunded) alert(j.clientId, `All materials for “${j.title}” have arrived. ${formatNaira(sp.refunded)} you didn't need was returned to your wallet.`, j.id);
+      if (sp.refunded) alert(j.clientId, `All materials for “${j.title}” have arrived. ${formatNaira(sp.refunded)} you didn't need was refunded to you.`, j.id);
       alertRep(j, `Supply ${sp.ref} for “${j.title}” is complete.`);
       return;
     }
@@ -372,17 +390,10 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       else fav.push(action.artisanId);
       break;
     }
-    case 'topUp': {
-      const u = me();
-      if (u.role === 'artisan' || u.role === 'vendor') fail('Top-ups are for clients. You are paid through jobs.');
-      if (!(action.amount > 0)) fail('Enter an amount.');
-      credit(u.id, action.amount, `Top-up from ${u.bank.split(' ')[0]}`);
-      break;
-    }
     case 'withdraw': {
       const u = me();
       if (!(action.amount > 0)) fail('Enter an amount.');
-      debit(u.id, action.amount, `Withdrawal to ${u.bank}`);
+      debit(u.id, action.amount, u.role === 'client' ? 'Sent back to the card or account you paid with' : `Withdrawal to ${u.bank}`);
       break;
     }
 
@@ -459,7 +470,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (b.status !== 'pending') fail('That bid is no longer available.');
       if (b.day < today) fail('The day in this bid has passed. Ask for a new bid.');
       const charge = bidCharge(j, b);
-      if (charge.due > 0) debit(c.id, charge.due, `Paid into Allyfe · ${j.title}`, 'hold');
+      if (charge.due > 0) pay(c.id, charge.due, `Paid into Allyfe · ${j.title}`);
       if (charge.due < 0) credit(c.id, -charge.due, `Difference returned · ${j.title}`);
       j.escrow += charge.due;
       if (charge.fee) j.clientFee = (j.clientFee ?? 0) + charge.fee;
@@ -640,7 +651,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       }
       const { due, fee } = planCharge(j, plan.total);
       if (due > 0) {
-        debit(c.id, due, `Materials${j.escrow < (j.serviceFee ?? 0) ? ' and workmanship' : ''} paid into Allyfe · ${j.title}`, 'hold');
+        pay(c.id, due, `Materials${j.escrow < (j.serviceFee ?? 0) ? ' and workmanship' : ''} paid into Allyfe · ${j.title}`);
         j.escrow += due;
         j.clientFee = (j.clientFee ?? 0) + fee;
       }
@@ -879,7 +890,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (j.status === 'disputed') j.status = 'not_as_described';
       log(j, action.release ? `Allyfe admin released the ${formatNaira(m.fee)} visit fee to ${a}: ${note}` : `Allyfe admin returned the ${formatNaira(m.fee)} visit fee to the client: ${note}`, ad.name);
       alert(j.artisanId!, action.release ? `An Allyfe admin released ${formatNaira(m.fee)} for your visit to “${j.title}”. Reason: ${note}` : `An Allyfe admin did not release the visit fee for “${j.title}”; it went back to the client. Reason: ${note}`, j.id);
-      alert(j.clientId, action.release ? `An Allyfe admin paid ${a} the ${formatNaira(m.fee)} visit fee for “${j.title}”. Reason: ${note}` : `An Allyfe admin returned the ${formatNaira(m.fee)} visit fee for “${j.title}” to your wallet. Reason: ${note}`, j.id);
+      alert(j.clientId, action.release ? `An Allyfe admin paid ${a} the ${formatNaira(m.fee)} visit fee for “${j.title}”. Reason: ${note}` : `An Allyfe admin returned the ${formatNaira(m.fee)} visit fee for “${j.title}” to you. Reason: ${note}`, j.id);
       break;
     }
     case 'finishWork': {
@@ -1234,6 +1245,9 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       (s.alerts[u.id] ?? []).forEach((a) => (a.read = true));
       break;
     }
+    default:
+      // Removed actions (such as the old wallet top-up) from an out-of-date app.
+      fail('This app is out of date. Refresh to get the latest version.');
   }
   return s;
 }

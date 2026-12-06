@@ -52,9 +52,9 @@ describe('server core', () => {
 
   it('rejects unknown users, device-only actions and bad nonces', async () => {
     const core = await createCore(memoryStorage());
-    expect((await core.apply({ userId: 'nobody', action: { type: 'topUp', amount: 5 }, now: Date.now(), nonce: 'n4aaaaaa' })).ok).toBe(false);
+    expect((await core.apply({ userId: 'nobody', action: { type: 'withdraw', amount: 5 }, now: Date.now(), nonce: 'n4aaaaaa' })).ok).toBe(false);
     expect((await core.apply({ userId: 'c-kenneth', action: { type: 'signIn', userId: 'co-toolhub' }, now: Date.now(), nonce: 'n5aaaaaa' })).ok).toBe(false);
-    expect((await core.apply({ userId: 'c-kenneth', action: { type: 'topUp', amount: 5 }, now: Date.now(), nonce: '../x' })).ok).toBe(false);
+    expect((await core.apply({ userId: 'c-kenneth', action: { type: 'withdraw', amount: 5 }, now: Date.now(), nonce: '../x' })).ok).toBe(false);
   });
 
   it('can block testing shortcuts such as reset (production)', async () => {
