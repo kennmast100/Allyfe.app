@@ -14,6 +14,9 @@ export function mentorsOf(state: AppState, artisan: Artisan): string[] {
     .map((u) => u.id);
 }
 
+/** The kept artisan profile of a representative or supervisor, without its private details. */
+const publicArtisan = (a: Artisan): Artisan => ({ ...a, phone: '', bank: '', verification: { status: a.verification.status, files: {} }, apprentices: [] });
+
 const hiddenBid = (b: Bid): Bid => ({ id: b.id, artisanId: '', lines: [], serviceFee: 0, day: '', message: '', status: b.status, at: b.at });
 
 /** A finished, rated job reduced to what a public review needs. */
@@ -127,6 +130,21 @@ export function viewFor(state: AppState, userId: string | null): AppState {
         continue;
       }
     }
+    if (
+      me?.role === 'supervisor' &&
+      j.tier === 'Premium' &&
+      j.city === me.city &&
+      (['ready', 'in_progress', 'supervisor_check'].includes(j.status) || j.inspections?.some((i) => i.supervisorId === me.id))
+    ) {
+      // Supervisors inspect the work on site: the address, the description and both people's numbers, but no money.
+      jobs.push({
+        ...j, escrow: 0, clientFee: undefined, serviceFee: undefined, bids: [], history: historyFor(j, 'client'),
+        supply: withoutOffers(sp), misdescribed: undefined,
+      });
+      phoneOk.add(j.clientId);
+      if (j.artisanId) phoneOk.add(j.artisanId);
+      continue;
+    }
     if (me?.role === 'admin' && (j.misdescribed || j.status === 'disputed' || ticketJobs.has(j.id))) {
       // Allyfe admins settle disputes, so they see the whole job: description, photos, activity and both people's numbers.
       jobs.push(j);
@@ -152,8 +170,11 @@ export function viewFor(state: AppState, userId: string | null): AppState {
       users[u.id] = u.role === 'artisan' ? { ...u, mentors: mentorsOf(state, u) } : u;
       continue;
     }
-    const phone = phoneOk.has(u.id) ? u.phone : '';
-    if (u.role === 'client' || u.role === 'rep' || u.role === 'admin') users[u.id] = { ...u, phone, bank: '' };
+    // Admins manage artisans, representatives and supervisors (People), so they see their numbers. Clients' numbers only when a case or chat involves them.
+    const staffView = me?.role === 'admin' && (u.role === 'artisan' || u.role === 'rep' || u.role === 'supervisor');
+    const phone = phoneOk.has(u.id) || staffView ? u.phone : '';
+    if (u.role === 'rep' || u.role === 'supervisor') users[u.id] = { ...u, phone, bank: '', formerArtisan: u.formerArtisan && publicArtisan(u.formerArtisan) };
+    else if (u.role === 'client' || u.role === 'admin') users[u.id] = { ...u, phone, bank: '' };
     else if (u.role === 'artisan')
       users[u.id] = { ...u, phone, bank: '', verification: { status: u.verification.status, files: {} }, apprentices: u.apprentices.map((a) => ({ ...a, phone: '' })), mentors: mentorsOf(state, u) };
     else users[u.id] = { ...u, phone, bank: '', verification: { status: u.verification.status, files: {} } };

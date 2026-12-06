@@ -1,6 +1,6 @@
-export type Role = 'client' | 'artisan' | 'vendor' | 'rep' | 'admin';
+export type Role = 'client' | 'artisan' | 'vendor' | 'rep' | 'supervisor' | 'admin';
 export type Tier = 'Basic' | 'Pro' | 'Premium';
-/** The 12 main job roles for the first launch. A job's category is the role it needs. */
+/** The job roles: home services, then lifestyle essentials. A job's category is the role it needs. */
 export type Category =
   | 'Plumber'
   | 'Woodworker'
@@ -13,7 +13,15 @@ export type Category =
   | 'Glass Installer'
   | 'Cleaner'
   | 'AC Technician'
-  | 'Builder';
+  | 'Builder'
+  // Lifestyle essentials
+  | 'Dry Cleaner'
+  | 'Barber'
+  | 'Hairdresser'
+  | 'Nail Technician'
+  | 'Makeup Artist'
+  | 'Tailor'
+  | 'Massage Therapist';
 export type City = 'Port Harcourt' | 'Lagos' | 'Abuja' | 'Aba';
 
 export type AvatarSpec = {
@@ -64,12 +72,30 @@ export type Vendor = BaseUser & { role: 'vendor'; bank: string; verification: Ve
 
 /** Bank details collected at sign-up. Only the masked form is kept on the profile. */
 export type BankDetails = { bankName: string; accountNumber: string; accountName: string };
-/** Allyfe market representative: staff who coordinate material sourcing in a city. Invitation only. */
-/** Allyfe market representative: the only link between clients and vendors. Rated by clients after each job. */
-export type Rep = BaseUser & { role: 'rep'; bank: string; markets: string[]; rating: number; ratingCount: number };
+/**
+ * Allyfe market representative: the only link between clients and vendors. Rated by clients after each job.
+ * Representatives sign up as artisans; an admin then switches the account. `formerArtisan` keeps the artisan
+ * profile so the admin can switch it back.
+ */
+export type Rep = BaseUser & { role: 'rep'; bank: string; markets: string[]; rating: number; ratingCount: number; formerArtisan?: Artisan };
+/**
+ * Allyfe supervisor: an experienced artisan an admin promoted to inspect Premium jobs in their city before the
+ * client pays. Keeps their trade and experience on the profile; `formerArtisan` lets the admin switch them back.
+ */
+export type Supervisor = BaseUser & {
+  role: 'supervisor';
+  bank: string;
+  trade: string;
+  categories: Category[];
+  years: number;
+  /** Inspections finished: approved or sent back for fixing. */
+  inspections: number;
+  since: number;
+  formerArtisan?: Artisan;
+};
 /** Allyfe staff who settle disputes, such as the visit fee on a job marked not as described. Created by Allyfe, never by sign-up. */
 export type Admin = BaseUser & { role: 'admin'; bank: string };
-export type User = Client | Artisan | Vendor | Rep | Admin;
+export type User = Client | Artisan | Vendor | Rep | Supervisor | Admin;
 
 /**
  * One line of an artisan's quotation: a catalogue item or a custom item.
@@ -243,6 +269,11 @@ export type Job = {
   misdescribed?: { fee: number; at: number; decided?: { outcome: 'artisan' | 'client'; note: string; by: string; at: number } };
   /** The job's exact location from the client's phone (GPS), shared with the hired artisan and the representative. */
   geo?: GeoPoint;
+  /**
+   * Premium jobs: the Allyfe supervisor's inspections, newest last. `fix` sends the work back to the artisan
+   * with the supervisor's note; `approved` lets the client pay.
+   */
+  inspections?: { supervisorId: string; outcome: 'approved' | 'fix'; note: string; at: number }[];
   history: HistoryEntry[];
   rating?: JobRating;
   createdAt: number;

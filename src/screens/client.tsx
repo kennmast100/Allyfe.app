@@ -10,7 +10,10 @@ import {
   CATEGORIES,
   CLOSED_STATUSES,
   MIN_DESCRIPTION,
-  TIERS,
+  SERVICE_GROUPS,
+  categoriesIn,
+  tiersFor,
+  workmanshipOnly,
   TIER_FEATURES,
   WORK_OPTIONS,
   bidCharge,
@@ -60,14 +63,19 @@ export function ClientHome() {
         <span className="grow placeholder">What service do you need?</span>
         <Icon name="filter" size={19} />
       </button>
-      <div className="cats">
-        {CATEGORIES.map((c) => (
-          <button key={c} className="cat" onClick={() => go({ name: 'postJob', category: c })}>
-            <CategoryIcon cat={c} />
-            {c}
-          </button>
-        ))}
-      </div>
+      {SERVICE_GROUPS.map((g) => (
+        <section key={g} aria-label={g}>
+          <h3 className="cats-h">{g}</h3>
+          <div className="cats">
+            {categoriesIn(g).map((c) => (
+              <button key={c} className="cat" onClick={() => go({ name: 'postJob', category: c })}>
+                <CategoryIcon cat={c} />
+                {c}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
       <div className="promo">
         <div className="art">
           <HouseArt />
@@ -353,6 +361,13 @@ const PROMPTS: Record<Category, string> = {
   Cleaner: 'The type of cleaning, number of rooms or m², and any after-building dust or paint. The cleaner brings their own supplies.',
   'AC Technician': 'Installation, servicing or repair, how many units, their horsepower and brand, and what is wrong.',
   Builder: 'What you want built or renovated, sizes, the stage it is at now, and whether you have drawings.',
+  'Dry Cleaner': 'What needs cleaning (suits, native wear, duvets, curtains…), how many pieces, any stains, and whether you want pick-up and delivery.',
+  Barber: 'The haircut or style you want, how many people (adults or children), and whether the barber should come to your home.',
+  Hairdresser: 'The style (braids, weave, wig install, natural hair…), length, whether you have the hair extensions already, and home or salon.',
+  'Nail Technician': 'Manicure, pedicure or both, gel or acrylic, nail art you like, and how many people.',
+  'Makeup Artist': 'The occasion (wedding, birthday, photoshoot…), how many faces, the time you must be ready, and if you need gele tying.',
+  Tailor: 'What you want sewn or altered, how many pieces, whether you have the fabric, and the date you need it.',
+  'Massage Therapist': 'The type of massage, how long (60 or 90 minutes), any injuries or pain, and whether the therapist comes to you.',
 };
 
 export function PostJob({ artisanId, category }: { artisanId?: string; category?: string }) {
@@ -402,22 +417,28 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
         <>
           <h2>What kind of job is it?</h2>
           <p className="sub">We'll send it to verified artisans in {user!.city} who do this work.</p>
-          <div className="cat-grid">
-            {CATEGORIES.map((c) => (
-              <button
-                key={c}
-                className={'card cat-card' + (d.category === c ? ' on' : '')}
-                onClick={() => {
-                  set({ category: c });
-                  setStep(2);
-                }}
-              >
-                <CategoryIcon cat={c} />
-                <b>{c}</b>
-                <span className="small">{roleInfo(c).specialisations.slice(0, 2).join(', ')}</span>
-              </button>
-            ))}
-          </div>
+          {SERVICE_GROUPS.map((g) => (
+            <section key={g} aria-label={g}>
+              <h3 className="cats-h">{g}</h3>
+              <div className="cat-grid">
+                {categoriesIn(g).map((c) => (
+                  <button
+                    key={c}
+                    className={'card cat-card' + (d.category === c ? ' on' : '')}
+                    onClick={() => {
+                      // Lifestyle essentials have no Premium level.
+                      set({ category: c, ...(tiersFor(c).includes(d.tier) ? {} : { tier: 'Basic' as Tier }) });
+                      setStep(2);
+                    }}
+                  >
+                    <CategoryIcon cat={c} />
+                    <b>{c}</b>
+                    <span className="small">{roleInfo(c).specialisations.slice(0, 2).join(', ')}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
         </>
       )}
 
@@ -504,7 +525,7 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
           <h2>Choose your service level</h2>
           <p className="sub">Artisans send their own price. The level decides who can bid.</p>
           <div className="stack">
-            {TIERS.map((t: Tier) => (
+            {tiersFor(d.category).map((t: Tier) => (
               <button key={t} className={'card tier' + (d.tier === t ? ' on' : '')} onClick={() => set({ tier: t })} aria-pressed={d.tier === t}>
                 <span className="rd" />
                 <span>
@@ -522,13 +543,22 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
           {!invitedOk && invited && <Notice>{invited.name} can't take a {d.tier} {serviceName(d.category).toLowerCase()} job. Your job will go to every qualifying artisan instead.</Notice>}
           <div className="card how-pay mt14">
             <b className="t14">How payment works</b>
-            <ol className="steps mt8">
-              <li>Artisans send a quotation: materials plus their service fee.</li>
-              <li>You accept one and pay into Allyfe. Nobody is paid yet.</li>
-              <li>A market vendor delivers the materials. They're paid when you tap “I've received the materials”.</li>
-              <li>The artisan is paid when you tap “Job done”.</li>
-              <li>Your phone number is shared only with the artisan you accept and the vendor who takes your materials order, so they can confirm delivery and the exact materials with you.</li>
-            </ol>
+            {workmanshipOnly(d.category) ? (
+              <ol className="steps mt8">
+                <li>{serviceName(d.category)} quotations are workmanship only: the professional brings their own supplies and includes them in the price.</li>
+                <li>You accept one and pay into Allyfe. Nobody is paid yet.</li>
+                <li>They are paid when you tap “Job done”.</li>
+                <li>Your phone number is shared only with the professional you accept.</li>
+              </ol>
+            ) : (
+              <ol className="steps mt8">
+                <li>Artisans send a quotation: materials plus their service fee.</li>
+                <li>You accept one and pay into Allyfe. Nobody is paid yet.</li>
+                <li>A market vendor delivers the materials. They're paid when you tap “I've received the materials”.</li>
+                <li>The artisan is paid when you tap “Job done”.</li>
+                <li>Your phone number is shared only with the artisan you accept and the vendor who takes your materials order, so they can confirm delivery and the exact materials with you.</li>
+              </ol>
+            )}
           </div>
           <Notice>
             <b>Describe the job honestly.</b> If the artisan arrives and the work is not what you described, they can mark it <b>Not as described</b>. You would lose <b>10% of the service fee</b> to pay for their visit. The materials stay with you.

@@ -1,10 +1,13 @@
 import type { Allocation, Artisan, Category, City, GeoPoint, Job, SupportTicket, SupportTopic, OfferItem, PurchaseOrder, QuoteLine, Supply, SupplyLine, SupplyOffer, Tier } from './types';
 
+export type ServiceGroup = 'Home services' | 'Lifestyle essentials';
+export const SERVICE_GROUPS: ServiceGroup[] = ['Home services', 'Lifestyle essentials'];
+
 /**
- * The 12 main job roles for the first launch. People pick from this short list;
- * the specialisations give examples and let artisans say what they do best.
+ * The job roles, in two groups: home services, and lifestyle essentials (personal care and clothing).
+ * People pick from these short lists; the specialisations give examples and let artisans say what they do best.
  */
-export const JOB_ROLES: { role: Category; service: string; specialisations: string[] }[] = [
+export const JOB_ROLES: { role: Category; service: string; specialisations: string[]; group?: ServiceGroup }[] = [
   { role: 'Plumber', service: 'Plumbing', specialisations: ['Pipe installation', 'Bathroom fittings', 'Water systems', 'Repairs'] },
   { role: 'Woodworker', service: 'Woodwork', specialisations: ['Furniture making', 'Carpentry', 'Upholstery', 'Kitchen cabinets', 'Wardrobes'] },
   { role: 'Electrician', service: 'Electrical', specialisations: ['House wiring', 'Lighting', 'Electrical installations', 'Repairs'] },
@@ -17,13 +20,26 @@ export const JOB_ROLES: { role: Category; service: string; specialisations: stri
   { role: 'Cleaner', service: 'Cleaning', specialisations: ['Domestic cleaning', 'Commercial cleaning', 'Post-construction cleaning'] },
   { role: 'AC Technician', service: 'Air conditioning', specialisations: ['AC installation', 'AC servicing', 'AC repairs'] },
   { role: 'Builder', service: 'Building', specialisations: ['Building construction', 'Blockwork', 'Renovations'] },
+  { role: 'Dry Cleaner', service: 'Dry cleaning', group: 'Lifestyle essentials', specialisations: ['Dry cleaning', 'Laundry and ironing', 'Pick-up and delivery', 'Duvets and curtains'] },
+  { role: 'Barber', service: 'Barbing', group: 'Lifestyle essentials', specialisations: ['Haircuts', 'Beard grooming', 'Home service', "Children's haircuts"] },
+  { role: 'Hairdresser', service: 'Hair dressing', group: 'Lifestyle essentials', specialisations: ['Braids', 'Weaves and wigs', 'Natural hair', 'Relaxing and styling'] },
+  { role: 'Nail Technician', service: 'Manicure and pedicure', group: 'Lifestyle essentials', specialisations: ['Manicure', 'Pedicure', 'Acrylic and gel nails', 'Nail art'] },
+  { role: 'Makeup Artist', service: 'Makeup', group: 'Lifestyle essentials', specialisations: ['Bridal makeup', 'Event makeup', 'Gele tying'] },
+  { role: 'Tailor', service: 'Tailoring', group: 'Lifestyle essentials', specialisations: ['Native wear', 'Suits', 'Alterations and repairs', 'Ladies’ wear'] },
+  { role: 'Massage Therapist', service: 'Massage', group: 'Lifestyle essentials', specialisations: ['Relaxation massage', 'Deep tissue', 'Home service'] },
 ];
 export const CATEGORIES: Category[] = JOB_ROLES.map((r) => r.role);
 export const roleInfo = (c: Category) => JOB_ROLES.find((r) => r.role === c)!;
+export const groupOf = (c: Category): ServiceGroup => roleInfo(c).group ?? 'Home services';
+/** The job roles of one group, in list order. */
+export const categoriesIn = (g: ServiceGroup) => CATEGORIES.filter((c) => groupOf(c) === g);
+export const isLifestyle = (c: Category) => groupOf(c) === 'Lifestyle essentials';
 /** "Plumbing", "Woodwork"… for sentences about the kind of work or materials. */
 export const serviceName = (c: Category) => roleInfo(c).service;
 export const CITIES: City[] = ['Port Harcourt', 'Lagos', 'Abuja', 'Aba'];
 export const TIERS: Tier[] = ['Basic', 'Pro', 'Premium'];
+/** Lifestyle essentials have no Premium level: there is no building work for a supervisor to inspect. */
+export const tiersFor = (c: Category): Tier[] => (isLifestyle(c) ? ['Basic', 'Pro'] : TIERS);
 
 /**
  * Allyfe's company fee, taken from the artisan's service fee when a job is done.
@@ -37,8 +53,11 @@ export const CLIENT_FEE_RATES: Record<Tier, number> = { Basic: 0.05, Pro: 0.05, 
 export const clientFee = (amount: number, tier: Tier) => (amount > 0 ? Math.round(amount * CLIENT_FEE_RATES[tier]) : 0);
 export const clientFeePercent = (tier: Tier) => `${Math.round(CLIENT_FEE_RATES[tier] * 100)}%`;
 
-/** Trades whose quotations are workmanship only: no materials list, no vendors, no representative. */
-export const WORKMANSHIP_ONLY: Category[] = ['Cleaner'];
+/**
+ * Trades whose quotations are workmanship only: no materials list, no vendors, no representative.
+ * Cleaners and every lifestyle essential bring their own supplies and include them in their fee.
+ */
+export const WORKMANSHIP_ONLY: Category[] = ['Cleaner', ...JOB_ROLES.filter((r) => r.group === 'Lifestyle essentials').map((r) => r.role)];
 export const workmanshipOnly = (c: Category) => WORKMANSHIP_ONLY.includes(c);
 
 /** Share of the service fee the client forfeits when an artisan finds the job misdescribed on arrival. */
@@ -240,6 +259,14 @@ export const MATERIALS: Record<Category, CatalogItem[]> = {
     { key: 'bu-wire', name: 'Binding wire (roll)', unit: 'roll', price: 22000 },
     { key: 'bu-dpm', name: 'Damp-proof membrane (roll)', unit: 'roll', price: 30000 },
   ],
+  // Lifestyle essentials are workmanship only: no materials list.
+  'Dry Cleaner': [],
+  Barber: [],
+  Hairdresser: [],
+  'Nail Technician': [],
+  'Makeup Artist': [],
+  Tailor: [],
+  'Massage Therapist': [],
 };
 
 export function catalogItem(cat: Category, key: string): CatalogItem | undefined {

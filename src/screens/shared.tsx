@@ -43,7 +43,7 @@ export function Feed() {
                         {a.trade} · <Stars rating={a.rating} />
                       </>
                     ) : (
-                      <>{a.role === 'vendor' ? `Market vendor · ${a.market}` : 'Allyfe representative'}</>
+                      <>{a.role === 'vendor' ? `Market vendor · ${a.market}` : a.role === 'supervisor' ? 'Allyfe supervisor' : a.role === 'admin' ? 'Allyfe' : 'Allyfe representative'}</>
                     )}{' '}
                     · {timeAgo(p.at)}
                   </div>
@@ -362,13 +362,13 @@ export function OfflineBanner() {
 }
 
 /* ---------------- Me / account ---------------- */
-const ROLE_LABEL: Partial<Record<User['role'], string>> = { client: 'Client', vendor: 'Market vendor', rep: 'Allyfe representative' };
+const ROLE_LABEL: Partial<Record<User['role'], string>> = { client: 'Client', vendor: 'Market vendor', rep: 'Allyfe representative', supervisor: 'Allyfe supervisor' };
 
 export function Me() {
   const { user, state, dispatch, go, forcedOffline, setForcedOffline, env, auth } = useApp();
   const [full, setFull] = useState(false);
   if (!user) return null;
-  const verified = user.role === 'client' || user.role === 'rep' || user.role === 'admin' ? null : user.verification.status;
+  const verified = user.role === 'client' || user.role === 'rep' || user.role === 'supervisor' || user.role === 'admin' ? null : user.verification.status;
   return (
     <>
       <TopBar />

@@ -1,4 +1,4 @@
-import type { Admin, AppState, Artisan, Category, Client, Job, Post, QuoteLine, Rep, User, Vendor } from './types';
+import type { Admin, AppState, Artisan, Category, Client, Job, Post, QuoteLine, Rep, Supervisor, User, Vendor } from './types';
 import { MATERIALS, dayKey, earliestWorkDay } from './rules';
 import { reduce, type Action } from './actions';
 
@@ -62,6 +62,10 @@ export function seedState(now = Date.now()): AppState {
     }),
     artisan({ id: 'a-segun', name: 'Segun Alabi', phone: '0803 000 2525', trade: 'Builder', categories: ['Builder', 'Tiler'], specialisations: ['Building construction', 'Blockwork', 'Renovations'], rating: 4.6, ratingCount: 29, jobsDone: 31, area: 'Eneka, Port Harcourt', years: 12, bio: 'Fences, extensions and renovations from foundation to roofing.', avatar: { bg: '#FDE7C7', skin: '#5A3420', hair: 'hat', shirt: '#B45309', vest: true }, work: ['room'], bank: 'First Bank •••• 2525' }),
     artisan({ id: 'a-ikenna', name: 'Ikenna Obi', phone: '0803 000 2626', trade: 'Glass Installer', categories: ['Glass Installer', 'Aluminium Fabricator'], specialisations: ['Shower cubicles', 'Mirrors', 'Aluminium windows'], rating: 4.7, ratingCount: 33, jobsDone: 35, area: 'Rumuokoro, Port Harcourt', years: 7, bio: 'Shower cubicles, mirrors, glass doors and aluminium windows.', avatar: { bg: '#EDE9FE', skin: '#7A4A2A', hair: 'short', shirt: '#6D28D9' }, work: ['room'], bank: 'GTBank •••• 2626' }),
+    // Lifestyle essentials: workmanship-only professionals who bring their own products.
+    artisan({ id: 'a-tobi', name: 'Tobi Wokocha', phone: '0803 000 3101', trade: 'Barber', categories: ['Barber'], specialisations: ['Haircuts', 'Beard grooming', 'Home service'], rating: 4.8, ratingCount: 61, jobsDone: 64, area: 'Rumuola, Port Harcourt', years: 6, bio: 'Clean fades and beard shaping. I come to your home or office with sterilised clippers.', avatar: { bg: '#FEE2E2', skin: '#5A3420', hair: 'short', shirt: '#B91C1C' }, work: ['room'], bank: 'Opay •••• 3101' }),
+    artisan({ id: 'a-amaka', name: 'Amaka Nwosu', phone: '0803 000 3102', trade: 'Nail Technician', categories: ['Nail Technician', 'Makeup Artist'], specialisations: ['Manicure', 'Pedicure', 'Acrylic and gel nails', 'Event makeup'], rating: 4.9, ratingCount: 38, jobsDone: 40, area: 'Woji, Port Harcourt', years: 4, bio: 'Home manicure and pedicure, gel and acrylic sets, and makeup for events.', avatar: { bg: '#FAE8FF', skin: '#6B3F22', hair: 'long', shirt: '#A21CAF' }, work: ['room'], bank: 'Kuda •••• 3102' }),
+    artisan({ id: 'a-funke', name: 'Funke Ogunleye', phone: '0803 000 3103', trade: 'Hairdresser', categories: ['Hairdresser'], specialisations: ['Braids', 'Weaves and wigs', 'Natural hair'], rating: 4.7, ratingCount: 52, jobsDone: 55, area: 'Trans-Amadi, Port Harcourt', years: 9, bio: 'Knotless braids, wig installs and natural hair care, at your home or my salon.', avatar: { bg: '#FCE7F3', skin: '#7A4A2A', hair: 'wrap', shirt: '#BE185D' }, work: ['room'], bank: 'Access •••• 3103' }),
     artisan({ id: 'a-femi', name: 'Femi Adeyemi', phone: '0803 000 1313', city: 'Lagos', trade: 'Plumber', categories: ['Plumber'], specialisations: ['Pipe installation', 'Repairs'], rating: 4.8, ratingCount: 70, jobsDone: 75, area: 'Yaba, Lagos', years: 8, bio: 'Plumbing for homes and offices in Lagos mainland.', avatar: { bg: '#E0F2FE', skin: '#6B3F22', hair: 'short', shirt: '#0E1F3B' }, work: ['tiles'], bank: 'GTBank •••• 1313' }),
   ];
   const vendors: Vendor[] = [
@@ -78,12 +82,19 @@ export function seedState(now = Date.now()): AppState {
     { id: 'r-halima', role: 'rep', city: 'Abuja', name: 'Halima Yusuf', phone: '0803 000 2808', area: 'Wuse, Abuja', bank: '', markets: ['Wuse Market', 'Utako Market', 'Dei-Dei Building Materials Market', 'Garki Market'], rating: 4.6, ratingCount: 14, avatar: { bg: '#E8ECF3', skin: '#5A3420', hair: 'wrap', shirt: '#7C3AED' } },
     { id: 'r-ifeoma', role: 'rep', city: 'Port Harcourt', name: 'Ifeoma Briggs', phone: '0803 000 1818', area: 'Mile 3, Port Harcourt', bank: '', markets: ['Mile 3 Market', 'Oil Mill Market', 'Rumuokoro Market'], rating: 4.7, ratingCount: 9, avatar: { bg: '#FEF3C7', skin: '#6B3F22', hair: 'long', shirt: '#F59E0B' } },
   ];
+  // Allyfe supervisors: experienced artisans an admin promoted. They inspect Premium jobs in their city.
+  const formerSunday = artisan({ id: 's-sunday', name: 'Sunday Amadi', phone: '0803 000 3201', trade: 'Tiler', categories: ['Tiler', 'Builder'], specialisations: ['Floor tiling', 'Bathroom tiling', 'Renovations'], rating: 4.9, ratingCount: 112, jobsDone: 118, area: 'Rumuigbo, Port Harcourt', years: 18, bio: 'Tiling and finishing for 18 years.', avatar: { bg: '#E0E7FF', skin: '#5A3420', hair: 'hat', shirt: '#4338CA', vest: true }, work: ['tiles'], bank: 'Zenith •••• 3201' });
+  const formerGarba = artisan({ id: 's-garba', city: 'Abuja', name: 'Garba Musa', phone: '0803 000 3202', trade: 'Builder', categories: ['Builder', 'Tiler'], specialisations: ['Building construction', 'Renovations'], rating: 4.8, ratingCount: 90, jobsDone: 96, area: 'Garki, Abuja', years: 20, bio: 'Building and renovation supervisor.', avatar: { bg: '#FDE7C7', skin: '#6B3F22', hair: 'hat', shirt: '#C2410C', vest: true }, work: ['room'], bank: 'UBA •••• 3202' });
+  const supervisors: Supervisor[] = [formerSunday, formerGarba].map((a) => ({
+    id: a.id, role: 'supervisor', name: a.name, phone: a.phone, avatar: a.avatar, area: a.area, city: a.city, bank: a.bank,
+    trade: a.trade, categories: a.categories, years: a.years, inspections: 0, since: now - 60 * D, formerArtisan: a,
+  }));
   // Allyfe staff: settles disputes such as the visit fee on a job marked not as described.
   const admins: Admin[] = [
     { id: 'allyfe-admin', role: 'admin', city: 'Port Harcourt', name: 'Nnamdi Eze (Allyfe admin)', phone: '0803 000 0001', area: 'Allyfe office, GRA Phase 2', bank: '', avatar: { bg: '#DCFCE7', skin: '#5A3420', hair: 'short', shirt: '#0F766E' } },
   ];
   const users: Record<string, User> = {};
-  [...clients, ...artisans, ...vendors, ...reps, ...admins].forEach((u) => (users[u.id] = u));
+  [...clients, ...artisans, ...vendors, ...reps, ...supervisors, ...admins].forEach((u) => (users[u.id] = u));
 
   const day = (offset: number) => {
     const d = new Date(earliestWorkDay(now) + 'T12:00:00');
@@ -132,7 +143,7 @@ export function seedState(now = Date.now()): AppState {
       },
     ],
     posts,
-    wallets: { 'c-kenneth': BIG, 'c-ada': BIG, 'c-tolu': BIG, 'c-ngozi': BIG, 'a-bayo': 54000, 'a-kunle': 120000, 'v-wuse': 0, 'v-utako': 0, 'v-deidei': 0, 'v-garki': 0, 'a-emeka': 86500, 'a-chidi': 42000, 'a-ibrahim': 61000, 'a-blessing': 23000, 'a-tunde': 9000, 'a-grace': 0, 'a-chinedu': 12000, 'a-david': 18000, 'a-femi': 30000, 'a-musa': 15000, 'a-kelechi': 27000, 'a-joy': 8000, 'a-segun': 19000, 'a-ikenna': 11000, 'v-mile3': 64500 - 60000, 'v-oilmill': 0, 'v-glass': 0, 'v-tradefair': 0 },
+    wallets: { 'c-kenneth': BIG, 'c-ada': BIG, 'c-tolu': BIG, 'c-ngozi': BIG, 'a-bayo': 54000, 'a-kunle': 120000, 'v-wuse': 0, 'v-utako': 0, 'v-deidei': 0, 'v-garki': 0, 'a-emeka': 86500, 'a-chidi': 42000, 'a-ibrahim': 61000, 'a-blessing': 23000, 'a-tunde': 9000, 'a-grace': 0, 'a-chinedu': 12000, 'a-david': 18000, 'a-femi': 30000, 'a-musa': 15000, 'a-kelechi': 27000, 'a-joy': 8000, 'a-tobi': 14000, 'a-amaka': 22000, 'a-funke': 17000, 's-sunday': 0, 's-garba': 0, 'a-segun': 19000, 'a-ikenna': 11000, 'v-mile3': 64500 - 60000, 'v-oilmill': 0, 'v-glass': 0, 'v-tradefair': 0 },
     txns: {
       'v-mile3': [
         { id: 'xv3', label: 'Withdrawal to UBA •••• 1414', amount: 60000, kind: 'out', at: now - 8 * D },
@@ -317,7 +328,7 @@ export function seedState(now = Date.now()): AppState {
   play('c-ngozi', { type: 'receivePO', jobId: 'j-s2', poId: poOf('j-s2', 'v-deidei').id, received: {} }, a2 + D + 15 * H);
   play('a-kunle', { type: 'startWork', jobId: 'j-s2' }, a2 + 3 * D + 1 * H);
   play('a-kunle', { type: 'finishWork', jobId: 'j-s2' }, a2 + 4 * D + 8 * H);
-  play('allyfe-supervisor', { type: 'supervisorApprove', jobId: 'j-s2' }, a2 + 4 * D + 10 * H);
+  play('s-garba', { type: 'inspectWork', jobId: 'j-s2', approve: true, note: 'Falls to the drain are correct and the grout lines are even.' }, a2 + 4 * D + 10 * H);
   play('c-ngozi', { type: 'completeJob', jobId: 'j-s2' }, a2 + 4 * D + 12 * H);
   play('c-ngozi', { type: 'rateJob', jobId: 'j-s2', work: 5, attitude: 4, text: 'Beautiful finish and the shower drains well. Started a bit late on day one.' }, a2 + 4 * D + 13 * H);
   play('c-ngozi', { type: 'rateRep', jobId: 'j-s2', stars: 4, text: 'Handled the cracked tiles quickly. Would like updates a bit earlier.' }, a2 + 4 * D + 13 * H + 5 * 60000);
@@ -345,6 +356,15 @@ export function seedState(now = Date.now()): AppState {
     desc: 'Regular cleaning of a 2-bedroom flat: sweep and mop, dust, clean the kitchen and both bathrooms. Nothing heavy.',
   });
   play('a-joy', { type: 'flagMisdescribed', jobId: 'j-nd1' }, now - 3 * H);
+
+  // SUPERVISOR (live): a Premium glass job is finished and waits for Sunday's inspection before Kenneth can pay.
+  awarded({
+    id: 'j-sv1', clientId: 'c-kenneth', addr: '12 Woji Road, GRA Phase 2', artisanId: 'a-ikenna', title: 'Fit a frameless shower screen', category: 'Glass Installer', tier: 'Premium', dayOffset: 0, at: now - 3 * D, media: ['tiles'], fee: 85000, lines: [],
+    desc: 'Fit a 10 mm frameless shower screen (1.2 m wide, 2 m high) in the upstairs bathroom. I already bought the glass, hinges and handle; they are in the store room.',
+  });
+  J('j-sv1').scheduledDay = dayKey(new Date(now - D));
+  play('a-ikenna', { type: 'startWork', jobId: 'j-sv1' }, now - 20 * H);
+  play('a-ikenna', { type: 'finishWork', jobId: 'j-sv1' }, now - 2 * H);
 
   // SUPPORT (live): a client's complaint, answered once by the admin, with the client writing back.
   play('c-ngozi', { type: 'openTicket', topic: 'job', jobId: 'j-s2', text: 'The tiler left grout stains on the bathroom door frame and has not answered my calls.' }, now - 5 * H);
@@ -390,6 +410,10 @@ export const DEMO_ACCOUNTS: { id: string; note: string }[] = [
   { id: 'a-chinedu', note: 'Woodworker · former apprentice of Emeka' },
   { id: 'a-david', note: 'Plumber · ★ 4.5' },
   { id: 'a-grace', note: 'Electrician · verification not finished' },
-  { id: 'allyfe-admin', note: 'Allyfe admin · decide the visit fee on a job marked not as described' },
+  { id: 'allyfe-admin', note: 'Allyfe admin · visit fees, support chats, and People: make an artisan a supervisor or representative' },
+  { id: 's-sunday', note: 'Allyfe supervisor (Port Harcourt) · a Premium shower screen to inspect' },
+  { id: 's-garba', note: 'Allyfe supervisor (Abuja) · approved Sample 2' },
+  { id: 'a-tobi', note: 'Barber · lifestyle essentials, workmanship only' },
+  { id: 'a-amaka', note: 'Nail technician and makeup · lifestyle essentials' },
   { id: 'a-joy', note: 'Cleaner · workmanship-only quotes; waiting for the admin on a visit fee' },
 ];

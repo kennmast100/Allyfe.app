@@ -142,7 +142,14 @@ export function BottomNav() {
           ? [
               { label: 'Cases', icon: 'shield', route: { name: 'home' }, badge: state.jobs.filter((j) => j.misdescribed && !j.misdescribed.decided).length },
               { label: 'Support', icon: 'help', route: { name: 'support' }, badge: (state.tickets ?? []).filter(awaitingAllyfe).length },
+              { label: 'People', icon: 'user', route: { name: 'people' } },
               { label: 'Feed', icon: 'feed', route: { name: 'feed' } },
+            ]
+          : user.role === 'supervisor'
+          ? [
+              { label: 'Inspections', icon: 'shield', route: { name: 'home' }, badge: state.jobs.filter((j) => j.status === 'supervisor_check' && j.tier === 'Premium' && j.city === user.city).length },
+              { label: 'Feed', icon: 'feed', route: { name: 'feed' } },
+              { label: 'Wallet', icon: 'wallet', route: { name: 'wallet' } },
             ]
           : user.role === 'rep'
           ? [

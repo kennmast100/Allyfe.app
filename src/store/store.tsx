@@ -34,7 +34,9 @@ export type Route =
   | { name: 'terms' }
   | { name: 'me' }
   | { name: 'support' }
-  | { name: 'ticket'; ticketId: string };
+  | { name: 'ticket'; ticketId: string }
+  | { name: 'people' }
+  | { name: 'person'; userId: string };
 
 export type RouteName = Route['name'];
 

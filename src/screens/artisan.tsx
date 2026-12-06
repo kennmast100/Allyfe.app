@@ -787,7 +787,7 @@ export function ProfileEdit() {
 /* ---------------- Verification (artisan, vendor) ---------------- */
 export function Verify() {
   const { user, dispatch } = useApp();
-  if (!user || user.role === 'client' || user.role === 'rep' || user.role === 'admin') return null;
+  if (!user || user.role === 'client' || user.role === 'rep' || user.role === 'supervisor' || user.role === 'admin') return null;
   const v = user.verification;
   const items = VERIFICATION_ITEMS[user.role];
   const locked = v.status === 'review' || v.status === 'verified';

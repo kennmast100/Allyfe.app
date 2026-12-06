@@ -873,3 +873,93 @@ describe('support chat', () => {
     expect(viewFor(old, 'c-kenneth').tickets).toEqual([]);
   });
 });
+
+describe('lifestyle essentials', () => {
+  const hair = { category: 'Barber' as const, title: 'Haircut for two boys', desc: 'Two boys aged 8 and 11 need low cuts at home on Saturday morning. We have a chair and good light in the parlour.' };
+  it('are workmanship only, Basic or Pro, and go straight to the professionals in the city', () => {
+    let { s, job } = posted(hair);
+    expect(s.alerts['a-tobi'].some((a) => a.jobId === job.id)).toBe(true);
+    expect(s.alerts['a-joy']?.some((a) => a.jobId === job.id) ?? false).toBe(false);
+    expect(() => as(s, 'a-tobi', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [{ key: 'custom:x', name: 'Clipper oil', unit: 'bottle', unitPrice: 0, qty: 1 }] }) })).toThrow(/workmanship only/);
+    s = as(s, 'a-tobi', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [], serviceFee: 8000 }) });
+    s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: J(s, job.id).bids[0].id });
+    expect(J(s, job.id).supply).toBeUndefined();
+    expect(J(s, job.id).status).toBe('ready');
+    at(T0);
+    expect(() => as(seedState(T0), 'c-kenneth', { type: 'postJob', draft: draft({ ...hair, tier: 'Premium' }) })).toThrow(/Basic or Pro/);
+  });
+});
+
+describe('admin switches roles', () => {
+  const s0 = () => (at(T0), seedState(T0));
+  it('makes an artisan a supervisor, withdraws their waiting quotations, and can switch them back', () => {
+    let { s, job } = posted();
+    s = as(s, 'a-david', { type: 'submitBid', jobId: job.id, bid: bid() });
+    expect(() => as(s, 'a-david', { type: 'changeRole', userId: 'a-david', to: 'supervisor' })).toThrow(/admin/);
+    s = as(s, 'allyfe-admin', { type: 'changeRole', userId: 'a-david', to: 'supervisor' });
+    const sv = s.users['a-david'];
+    expect(sv.role).toBe('supervisor');
+    expect(sv.role === 'supervisor' && sv.trade).toBe('Plumber');
+    expect(J(s, job.id).bids.some((b) => b.artisanId === 'a-david')).toBe(false);
+    expect(s.alerts['a-david'][0].text).toMatch(/supervisor/);
+    s = as(s, 'allyfe-admin', { type: 'changeRole', userId: 'a-david', to: 'artisan' });
+    const back = s.users['a-david'] as Artisan;
+    expect(back.role).toBe('artisan');
+    expect(back.ratingCount).toBe(30);
+    expect(back.verification.status).toBe('verified');
+  });
+  it('makes an artisan a representative for the markets the admin gives', () => {
+    let s = s0();
+    expect(() => as(s, 'allyfe-admin', { type: 'changeRole', userId: 'a-david', to: 'rep', markets: [' '] })).toThrow(/market/);
+    s = as(s, 'allyfe-admin', { type: 'changeRole', userId: 'a-david', to: 'rep', markets: ['Mile 3 Market', ' Rumuokoro  Market '] });
+    const r = s.users['a-david'];
+    expect(r.role === 'rep' && r.markets).toEqual(['Mile 3 Market', 'Rumuokoro Market']);
+    // A representative now: shares the city's supply requests with Ifeoma.
+    expect(() => as(s, 'a-david', { type: 'submitBid', jobId: 'x', bid: bid() })).toThrow();
+  });
+  it("won't switch an artisan in the middle of a job, or a client", () => {
+    const { s } = awarded();
+    expect(() => as(s, 'allyfe-admin', { type: 'changeRole', userId: 'a-ibrahim', to: 'supervisor' })).toThrow(/in progress/);
+    expect(() => as(s, 'allyfe-admin', { type: 'changeRole', userId: 'c-kenneth', to: 'rep', markets: ['Mile 3'] })).toThrow(/Only artisans/);
+  });
+});
+
+describe('supervisors', () => {
+  it('approve finished Premium work in their city so the client can pay', () => {
+    at(T0);
+    let s = seedState(T0);
+    expect(J(s, 'j-sv1').status).toBe('supervisor_check');
+    expect(s.alerts['s-sunday'].some((a) => a.jobId === 'j-sv1')).toBe(true);
+    expect(() => as(s, 's-garba', { type: 'inspectWork', jobId: 'j-sv1', approve: true, note: '' })).toThrow(/Port Harcourt/);
+    s = as(s, 's-sunday', { type: 'inspectWork', jobId: 'j-sv1', approve: true, note: 'Screen is level and sealed.' });
+    expect(J(s, 'j-sv1').status).toBe('awaiting_client');
+    expect(s.users['s-sunday'].role === 'supervisor' && s.users['s-sunday'].inspections).toBe(1);
+    expect(s.alerts['c-kenneth'][0].text).toMatch(/Sunday Amadi.*approved/);
+  });
+  it('send work back with a note, and the artisan finishes again', () => {
+    at(T0);
+    let s = seedState(T0);
+    expect(() => as(s, 's-sunday', { type: 'inspectWork', jobId: 'j-sv1', approve: false, note: 'bad' })).toThrow(/what needs fixing/);
+    s = as(s, 's-sunday', { type: 'inspectWork', jobId: 'j-sv1', approve: false, note: 'Silicone at the bottom corner is missing; reseal it.' });
+    expect(J(s, 'j-sv1').status).toBe('in_progress');
+    expect(s.alerts['a-ikenna'][0].text).toMatch(/reseal/);
+    s = as(s, 'a-ikenna', { type: 'finishWork', jobId: 'j-sv1' });
+    expect(J(s, 'j-sv1').status).toBe('supervisor_check');
+    expect(J(s, 'j-sv1').inspections).toHaveLength(1);
+  });
+  it('see the Premium jobs in their city with the address and numbers, but no money', () => {
+    at(T0);
+    const s = seedState(T0);
+    const v = viewFor(s, 's-sunday');
+    const j = v.jobs.find((x) => x.id === 'j-sv1')!;
+    expect(j.addr).not.toBe('');
+    expect(j.escrow).toBe(0);
+    expect(j.serviceFee).toBeUndefined();
+    expect(v.users['c-kenneth'].phone).not.toBe('');
+    expect(v.jobs.filter((x) => x.addr).every((x) => x.tier === 'Premium' && x.city === 'Port Harcourt')).toBe(true);
+    // Nobody else gets the kept artisan profile's private details.
+    const other = viewFor(s, 'c-kenneth').users['s-sunday'];
+    expect(other.role === 'supervisor' && other.formerArtisan?.bank).toBe('');
+    expect(other.phone).toBe('');
+  });
+});

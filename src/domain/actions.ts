@@ -1,4 +1,4 @@
-import type { AppState, Apprentice, HistoryEntry, Artisan, BankDetails, Category, City, Client, GeoPoint, ImageRef, SupportTicket, SupportTopic, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
+import type { AppState, Apprentice, HistoryEntry, Artisan, Supervisor, BankDetails, Category, City, Client, GeoPoint, ImageRef, SupportTicket, SupportTopic, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
 import {
   CITIES,
   MIN_DESCRIPTION,
@@ -7,6 +7,7 @@ import {
   combineOffers,
   compareOffers,
   serviceName,
+  tiersFor,
   clientFee,
   planCharge,
   supplyNeed,
@@ -26,6 +27,7 @@ import {
   earliestWorkDay,
   formatNaira,
   isOnOrAfterDay,
+  CLOSED_STATUSES,
   jobStars,
   MATERIAL_REJECT_REASONS,
   misdescribedSplit,
@@ -117,7 +119,15 @@ export type Action =
   /** Admin only: release the held 10% visit fee to the artisan, or return it to the client. */
   | { type: 'decideMisdescribed'; jobId: string; release: boolean; note: string }
   | { type: 'finishWork'; jobId: string }
+  /** Testing shortcut: plays the supervisor's approval when no supervisor account is used. */
   | { type: 'supervisorApprove'; jobId: string }
+  /** An Allyfe supervisor in the job's city: approve finished Premium work, or send it back with what to fix. */
+  | { type: 'inspectWork'; jobId: string; approve: boolean; note: string }
+  /**
+   * Admin only: switch an account's role. Representatives and supervisors sign up as artisans; the admin makes
+   * them a representative (with the markets they cover) or a supervisor, and can switch them back to artisan.
+   */
+  | { type: 'changeRole'; userId: string; to: 'artisan' | 'rep' | 'supervisor'; markets?: string[] }
   | { type: 'notFinished'; jobId: string }
   | { type: 'raiseConcern'; jobId: string }
   | { type: 'completeJob'; jobId: string }
@@ -342,6 +352,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         if (!p.market.trim()) fail('Enter the market or street where your shop is.');
         if (p.ownerName.trim().length < 3) fail("Enter the owner's full name.");
         if (!p.categories.length || !p.categories.every((c) => CATEGORIES.includes(c))) fail('Choose at least one kind of material you sell.');
+        if (p.categories.some(workmanshipOnly)) fail('Cleaning and lifestyle essentials have no materials to supply. Choose the materials you sell.');
         user = {
           id: 'v-' + id('u'), role: 'vendor', ...base, market: p.market.trim(), ownerName: p.ownerName.trim(), categories: p.categories,
           bank: checkBank(p.bank), verification: none,
@@ -380,6 +391,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const c = meAs('client');
       const d = action.draft;
       if (!CATEGORIES.includes(d.category)) fail('Choose the kind of job.');
+      if (!tiersFor(d.category).includes(d.tier)) fail(`${serviceName(d.category)} jobs are Basic or Pro. Premium is for building work that a supervisor inspects.`);
       if (!d.title.trim()) fail('Add a short job title so artisans know what you need.');
       if (d.desc.trim().length < MIN_DESCRIPTION) fail(`Describe the job in more detail (at least ${MIN_DESCRIPTION} characters): sizes, quantities, what is broken and what you want.`);
       if (!d.addr.trim()) fail('Add the address where the work will happen.');
@@ -877,6 +889,65 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       j.status = j.tier === 'Premium' ? 'supervisor_check' : 'awaiting_client';
       log(j, j.tier === 'Premium' ? 'Work finished · supervisor inspecting' : 'Work finished', a.name);
       alert(j.clientId, `${a.name} has finished “${j.title}”. ${j.tier === 'Premium' ? 'Your Allyfe supervisor is inspecting it.' : 'Check the work and tap Job done to pay them.'}`, j.id);
+      if (j.tier === 'Premium')
+        Object.values(s.users)
+          .filter((u) => u.role === 'supervisor' && u.city === j.city)
+          .forEach((u) => alert(u.id, `${a.name} finished “${j.title}” (${j.category}, ${s.users[j.clientId]?.area ?? j.city}). Inspect it before the client pays.`, j.id));
+      break;
+    }
+    case 'inspectWork': {
+      const sv = meAs('supervisor');
+      const j = job(action.jobId);
+      if (j.city !== sv.city) fail(`This job is in ${j.city}. You inspect jobs in ${sv.city}.`);
+      expect(j, 'supervisor_check');
+      const note = action.note.trim().replace(/\s+/g, ' ').slice(0, 400);
+      if (!action.approve && note.length < 10) fail('Tell the artisan what needs fixing (at least 10 characters). The client sees it too.');
+      (j.inspections ??= []).push({ supervisorId: sv.id, outcome: action.approve ? 'approved' : 'fix', note, at: now });
+      sv.inspections += 1;
+      const a = name(j.artisanId!);
+      if (action.approve) {
+        j.status = 'awaiting_client';
+        log(j, `Supervisor approved the work${note ? `: ${note}` : ''}`, `${sv.name} (Allyfe supervisor)`);
+        alert(j.clientId, `${sv.name}, your Allyfe supervisor, approved the work on “${j.title}”. Tap Job done to pay ${a}.`, j.id);
+        alert(j.artisanId!, `${sv.name} (Allyfe supervisor) approved your work on “${j.title}”. The client can now pay you.`, j.id);
+      } else {
+        j.status = 'in_progress';
+        log(j, `Supervisor sent the work back: ${note}`, `${sv.name} (Allyfe supervisor)`);
+        alert(j.artisanId!, `${sv.name} (Allyfe supervisor) checked “${j.title}” and it needs fixing: ${note} Tap Work finished again when it is done.`, j.id);
+        alert(j.clientId, `${sv.name}, your Allyfe supervisor, asked ${a} to fix part of “${j.title}”: ${note}`, j.id);
+      }
+      break;
+    }
+    case 'changeRole': {
+      const ad = meAs('admin');
+      const u = s.users[action.userId] || fail('Account not found.');
+      if (u.role === action.to) fail(`${u.name} is already ${action.to === 'rep' ? 'a representative' : action.to === 'supervisor' ? 'a supervisor' : 'an artisan'}.`);
+      if (u.role !== 'artisan' && u.role !== 'rep' && u.role !== 'supervisor') fail('Only artisans, representatives and supervisors can be switched. Clients, vendors and admins keep their accounts.');
+      // The artisan profile to start from, or to go back to.
+      const art: Artisan | undefined = u.role === 'artisan' ? u : u.role === 'rep' || u.role === 'supervisor' ? u.formerArtisan : undefined;
+      if (!art) fail(`${u.name} never had an artisan profile, so there is nothing to switch from. Ask them to sign up as an artisan.`);
+      if (u.role === 'artisan') {
+        if (s.jobs.some((j) => j.artisanId === u.id && !CLOSED_STATUSES.includes(j.status)))
+          fail(`${u.name} still has an artisan job in progress. Switch them once it is finished or handed over.`);
+      }
+      if (u.role === 'rep' && s.jobs.some((j) => j.supply?.repId === u.id && !['complete', 'cancelled'].includes(j.supply.status)))
+        fail(`${u.name} is still coordinating materials for a job. Hand those requests to another representative first.`);
+      // Keep what they were, minus the parts that belong to the old role.
+      const base = { id: u.id, name: u.name, phone: u.phone, avatar: u.avatar, area: u.area, city: u.city, bank: u.bank };
+      let next: User;
+      if (action.to === 'rep') {
+        const markets = [...new Set((action.markets ?? []).map((m) => m.trim().replace(/\s+/g, ' ')).filter(Boolean))].slice(0, 8);
+        if (!markets.length) fail('Add at least one market this representative will cover, e.g. Mile 3 Market.');
+        next = { ...base, role: 'rep', markets, rating: u.role === 'rep' ? u.rating : 0, ratingCount: u.role === 'rep' ? u.ratingCount : 0, formerArtisan: art } satisfies Rep;
+      } else if (action.to === 'supervisor') {
+        next = { ...base, role: 'supervisor', trade: art!.trade, categories: art!.categories, years: art!.years, inspections: 0, since: now, formerArtisan: art } satisfies Supervisor;
+      } else next = { ...art!, ...base, role: 'artisan' } satisfies Artisan;
+      if (u.role === 'artisan')
+        // Quotations still waiting on open jobs are withdrawn: they can't take artisan work in their new role.
+        for (const j of s.jobs) if (j.status === 'open') j.bids = j.bids.filter((b) => !(b.artisanId === u.id && b.status === 'pending'));
+      s.users[u.id] = next;
+      const what = action.to === 'rep' ? `an Allyfe representative for ${(next as Rep).markets.join(', ')}` : action.to === 'supervisor' ? `an Allyfe supervisor in ${u.city}` : 'an artisan again';
+      alert(u.id, `${ad.name} switched your account: you are now ${what}. Your profile has changed to match.`);
       break;
     }
     case 'supervisorApprove': {
@@ -1050,7 +1121,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     /* ---------- verification ---------- */
     case 'addVerificationFile': {
       const u = me();
-      if (u.role === 'client' || u.role === 'rep' || u.role === 'admin') return fail('This account does not need verification.');
+      if (u.role === 'client' || u.role === 'rep' || u.role === 'supervisor' || u.role === 'admin') return fail('This account does not need verification.');
       if (u.verification.status === 'review' || u.verification.status === 'verified') fail('Your documents are already submitted.');
       u.verification.files[action.key] = action.image;
       u.verification.status = 'partial';
@@ -1058,7 +1129,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     }
     case 'submitVerification': {
       const u = me();
-      if (u.role === 'client' || u.role === 'rep' || u.role === 'admin') return fail('This account does not need verification.');
+      if (u.role === 'client' || u.role === 'rep' || u.role === 'supervisor' || u.role === 'admin') return fail('This account does not need verification.');
       const needed = VERIFICATION_ITEMS[u.role].map((i) => i.key);
       if (!needed.every((k) => u.verification.files[k])) fail('Add every photo before submitting.');
       u.verification.status = 'review';
@@ -1066,7 +1137,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     }
     case 'approveVerification': {
       const u = s.users[action.userId];
-      if (!u || u.role === 'client' || u.role === 'rep' || u.role === 'admin') return fail('Nothing to approve.');
+      if (!u || u.role === 'client' || u.role === 'rep' || u.role === 'supervisor' || u.role === 'admin') return fail('Nothing to approve.');
       if (u.verification.status !== 'review') fail('Submit the documents first.');
       u.verification.status = 'verified';
       alert(u.id, u.role === 'artisan' ? 'You are verified. Clients can now find you and you can bid on jobs.' : `${u.name} is verified.`);

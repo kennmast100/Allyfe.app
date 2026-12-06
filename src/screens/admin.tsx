@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Avatar } from '../components/art';
 import { BackBar, Empty, Notice, PersonRow, StatusTag, TopBar, timeAgo } from '../components/ui';
-import { formatNaira } from '../domain/rules';
+import { CLOSED_STATUSES, formatNaira } from '../domain/rules';
 import type { Job } from '../domain/types';
 import { useApp } from '../store/store';
 import { History, JobDetails } from './client';
@@ -125,6 +125,171 @@ export function AdminCase({ job: j }: { job: Job }) {
       <h3>What the client described</h3>
       <JobDetails job={j} />
       <History job={j} />
+    </>
+  );
+}
+
+const ROLE_NAME: Record<string, string> = { artisan: 'Artisan', rep: 'Representative', supervisor: 'Supervisor' };
+type PeopleTab = 'artisan' | 'rep' | 'supervisor';
+
+/**
+ * Admin: the artisans, representatives and supervisors. Representatives and supervisors sign up as artisans;
+ * the admin switches their account here, and their profile changes to match.
+ */
+export function AdminPeople() {
+  const { state, go } = useApp();
+  const [tab, setTab] = useState<PeopleTab>('artisan');
+  const [q, setQ] = useState('');
+  const all = Object.values(state.users).filter((u) => u.role === tab);
+  const list = all
+    .filter((u) => !q || `${u.name} ${u.phone} ${u.area} ${'trade' in u ? u.trade : ''}`.toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) => a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
+  return (
+    <>
+      <TopBar />
+      <h2>People</h2>
+      <p className="sub">Representatives and supervisors sign up as artisans. Open an artisan to make them a representative or a supervisor.</p>
+      <div className="tabs" role="tablist">
+        {(['artisan', 'rep', 'supervisor'] as const).map((k) => (
+          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+            {ROLE_NAME[k]}s ({Object.values(state.users).filter((u) => u.role === k).length})
+          </button>
+        ))}
+      </div>
+      <label className="search">
+        <span className="sr">Search people</span>
+        <input type="search" placeholder="Name, phone, area or trade" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
+      </label>
+      {!list.length && <Empty title="Nobody here">{q ? 'Try another search.' : `No ${ROLE_NAME[tab].toLowerCase()}s yet.`}</Empty>}
+      <div className="list">
+        {list.map((u) => (
+          <PersonRow
+            key={u.id}
+            user={u}
+            onClick={() => go({ name: 'person', userId: u.id })}
+            sub={
+              <>
+                {u.role === 'artisan' ? `${u.trade} · ${u.verification.status === 'verified' ? 'verified' : 'not verified'}` : u.role === 'rep' ? u.markets.join(', ') : u.role === 'supervisor' ? `${u.trade} · ${u.inspections} inspections` : ''}
+                <br />
+                {u.area} · {u.phone}
+              </>
+            }
+          />
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** One person: their profile summary and the role switch. */
+export function AdminPerson({ userId }: { userId: string }) {
+  const { state, dispatch } = useApp();
+  const [to, setTo] = useState<PeopleTab | null>(null);
+  const [markets, setMarkets] = useState('');
+  const u = state.users[userId];
+  if (!u) return <BackBar label="People" />;
+  const art = u.role === 'artisan' ? u : u.role === 'rep' || u.role === 'supervisor' ? u.formerArtisan : undefined;
+  const busy = u.role === 'artisan' && state.jobs.some((j) => j.artisanId === u.id && !CLOSED_STATUSES.includes(j.status));
+  const options: PeopleTab[] = u.role === 'artisan' || ((u.role === 'rep' || u.role === 'supervisor') && art) ? (['artisan', 'rep', 'supervisor'] as const).filter((r) => r !== u.role) : [];
+  const save = () => {
+    if (!to) return;
+    const ok = dispatch(
+      { type: 'changeRole', userId: u.id, to, ...(to === 'rep' ? { markets: markets.split(',') } : {}) },
+      `${u.name} is now ${to === 'rep' ? 'a representative' : to === 'supervisor' ? 'a supervisor' : 'an artisan'}.`,
+    );
+    if (ok) setTo(null);
+  };
+  return (
+    <>
+      <BackBar label="People" />
+      <div className="greet">
+        <Avatar spec={u.avatar} size={62} />
+        <div>
+          <div className="nm">{u.name}</div>
+          <div className="sl">
+            {u.role === 'rep' ? 'Allyfe representative' : u.role === 'supervisor' ? 'Allyfe supervisor' : u.role === 'artisan' ? u.trade : u.role} · {u.city}
+          </div>
+        </div>
+        <span />
+      </div>
+      <div className="card">
+        <dl className="summary">
+          <dt>Phone</dt>
+          <dd>{u.phone || '—'}</dd>
+          <dt>Area</dt>
+          <dd>{u.area}</dd>
+          {art && (
+            <>
+              <dt>{u.role === 'artisan' ? 'Job roles' : 'Trade before'}</dt>
+              <dd>
+                {art.categories.join(', ')} · {art.years} years
+              </dd>
+              <dt>Artisan record</dt>
+              <dd>
+                {art.ratingCount ? `★ ${art.rating.toFixed(1)} from ${art.ratingCount} ratings` : 'No ratings yet'} · {art.jobsDone} jobs · {art.verification.status === 'verified' ? 'verified' : 'not verified'}
+              </dd>
+            </>
+          )}
+          {u.role === 'rep' && (
+            <>
+              <dt>Markets</dt>
+              <dd>{u.markets.join(', ')}</dd>
+              <dt>Rating</dt>
+              <dd>{u.ratingCount ? `★ ${u.rating.toFixed(1)} from ${u.ratingCount} clients` : 'No ratings yet'}</dd>
+            </>
+          )}
+          {u.role === 'supervisor' && (
+            <>
+              <dt>Inspections</dt>
+              <dd>
+                {u.inspections} since {new Date(u.since).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })}
+              </dd>
+            </>
+          )}
+        </dl>
+      </div>
+
+      <h3>Role</h3>
+      {!options.length && (
+        <Notice tone="info" icon="i">
+          {u.role === 'rep' || u.role === 'supervisor'
+            ? `${u.name} was set up without an artisan profile, so this account can't be switched. They can sign up again as an artisan.`
+            : 'Only artisans, representatives and supervisors can be switched.'}
+        </Notice>
+      )}
+      {busy && <Notice>{u.name} has an artisan job in progress. You can switch them once it is finished or handed over.</Notice>}
+      {options.length > 0 && (
+        <div className="stack">
+          {options.map((r) => (
+            <button key={r} className={'card tier' + (to === r ? ' on' : '')} onClick={() => setTo(r)} aria-pressed={to === r}>
+              <span className="rd" />
+              <span>
+                <b>{r === 'artisan' ? 'Switch back to artisan' : r === 'rep' ? 'Make representative' : 'Make supervisor'}</b>
+                <ul>
+                  {r === 'rep' && <li>Coordinates materials between clients, artisans and market vendors in {u.city}.</li>}
+                  {r === 'supervisor' && <li>Inspects Premium jobs in {u.city} before the client pays the artisan.</li>}
+                  {r === 'artisan' && <li>Gets their artisan profile back: trade, ratings, work photos and verification.</li>}
+                  {r !== 'artisan' && <li>Stops getting artisan jobs. Quotations still waiting are withdrawn. Their artisan profile is kept, so you can switch them back.</li>}
+                </ul>
+              </span>
+              <span />
+            </button>
+          ))}
+        </div>
+      )}
+      {to === 'rep' && (
+        <>
+          <label className="f" htmlFor="markets">
+            Markets they cover <em>(separate with commas)</em>
+          </label>
+          <input id="markets" type="text" placeholder="e.g. Mile 3 Market, Oil Mill Market" value={markets} onChange={(e) => setMarkets(e.target.value)} maxLength={200} />
+        </>
+      )}
+      {to && (
+        <button className="btn primary mt12" disabled={busy || (to === 'rep' && !markets.trim())} onClick={save}>
+          {to === 'artisan' ? `Switch ${u.name.split(' ')[0]} back to artisan` : `Make ${u.name.split(' ')[0]} ${to === 'rep' ? 'a representative' : 'a supervisor'}`}
+        </button>
+      )}
     </>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Avatar, CategoryIcon, Icon, MARK_SVG, Picture } from '../components/art';
 import { MediaInput, Notice } from '../components/ui';
 import type { SignupProfile } from '../domain/actions';
-import { BANKS, CATEGORIES, CITIES, JOB_ROLES, normalizePhone, roleInfo, serviceName } from '../domain/rules';
+import { BANKS, CATEGORIES, CITIES, JOB_ROLES, SERVICE_GROUPS, groupOf, normalizePhone, roleInfo, serviceName, workmanshipOnly } from '../domain/rules';
 import { DEMO_ACCOUNTS } from '../domain/seed';
 import type { BankDetails, Category, City } from '../domain/types';
 import { useApp } from '../store/store';
@@ -246,7 +246,7 @@ function AuthTop({ onBack, step, total }: { onBack: () => void; step?: number; t
 /* ---------------- sign up ---------------- */
 const ROLES: { role: Role; title: string; sub: string; icon: 'home' | 'tools' | 'requests' }[] = [
   { role: 'client', title: 'I need work done', sub: 'Post jobs, compare quotations and pay safely', icon: 'home' },
-  { role: 'artisan', title: "I'm an artisan or a team", sub: 'Get jobs near you and get paid through Allyfe', icon: 'tools' },
+  { role: 'artisan', title: "I'm an artisan or a team", sub: 'Home services or lifestyle essentials. Also choose this if you are joining as an Allyfe representative or supervisor.', icon: 'tools' },
   { role: 'vendor', title: "I'm a market vendor", sub: 'Supply materials for jobs in your city', icon: 'requests' },
 ];
 
@@ -455,10 +455,14 @@ function SignUp({ onBack, onSignin }: { onBack: () => void; onSignin: () => void
                 }}
               >
                 <option value="">Choose…</option>
-                {JOB_ROLES.map((r) => (
-                  <option key={r.role} value={r.role}>
-                    {r.role}: {r.specialisations.slice(0, 2).join(', ').toLowerCase()}…
-                  </option>
+                {SERVICE_GROUPS.map((g) => (
+                  <optgroup key={g} label={g}>
+                    {JOB_ROLES.filter((r) => groupOf(r.role) === g).map((r) => (
+                      <option key={r.role} value={r.role}>
+                        {r.role}: {r.specialisations.slice(0, 2).join(', ').toLowerCase()}…
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
               {d.trade && (
@@ -488,8 +492,9 @@ function SignUp({ onBack, onSignin }: { onBack: () => void; onSignin: () => void
           {role !== 'client' && (role === 'vendor' || d.trade) && (
             <>
               <label className="f">{role === 'artisan' ? 'Other job roles you also take' : 'Materials you sell'} {role === 'artisan' && <em>(optional)</em>}</label>
+              {role === 'vendor' && <p className="small m0 mb8">Lifestyle essentials and cleaning have no materials to supply, so they are not listed.</p>}
               <div className="cat-pick">
-                {CATEGORIES.filter((c) => role === 'vendor' || c !== d.trade).map((c) => (
+                {CATEGORIES.filter((c) => (role === 'vendor' ? !workmanshipOnly(c) : c !== d.trade)).map((c) => (
                   <button key={c} className={d.categories.includes(c) ? 'on' : ''} onClick={() => toggleCat(c)} aria-pressed={d.categories.includes(c)}>
                     <CategoryIcon cat={c} />
                     <span>{role === 'vendor' ? serviceName(c) : c}</span>
