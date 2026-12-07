@@ -32,6 +32,9 @@ const storage = process.env.DATABASE_URL ? await postgresStorage(process.env.DAT
 // Testing shortcuts (reset, demo approvals, moving dates) are never allowed in production.
 const DEMO = APP_ENV !== 'production';
 const core = await createCore(storage, { allowDemoActions: DEMO });
+// Releases payments clients didn't respond to within 3 days, and completes simulated payouts.
+// Simulated until Paystack Transfers and Refunds are connected (then their webhooks report the results).
+setInterval(() => void core.tick(), 60_000).unref();
 // Real texts when Termii is configured; otherwise staging shows the code on screen and production refuses.
 const sms = process.env.TERMII_API_KEY ? termiiSender(process.env.TERMII_API_KEY, process.env.TERMII_SENDER_ID || 'Allyfe', process.env.TERMII_BASE_URL) : undefined;
 const auth = await createAuth({ store: storage.auth, sms, showCodes: DEMO });

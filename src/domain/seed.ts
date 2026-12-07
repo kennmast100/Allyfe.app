@@ -95,6 +95,10 @@ export function seedState(now = Date.now()): AppState {
   ];
   const users: Record<string, User> = {};
   [...clients, ...artisans, ...vendors, ...reps, ...supervisors, ...admins].forEach((u) => (users[u.id] = u));
+  // Everyone Allyfe pays has a bank account confirmed in their own name (the payment provider's transfer recipient).
+  for (const u of Object.values(users))
+    if (u.role !== 'client' && u.role !== 'admin') u.payoutTo = { recipient: 'RCP_seed_' + u.id, accountName: u.role === 'vendor' ? u.ownerName : u.name };
+  for (const sv of supervisors) if (sv.formerArtisan) sv.formerArtisan.payoutTo = users[sv.id].payoutTo;
 
   const day = (offset: number) => {
     const d = new Date(earliestWorkDay(now) + 'T12:00:00');
@@ -141,7 +145,7 @@ export function seedState(now = Date.now()): AppState {
       },
     ],
     posts,
-    wallets: { 'c-kenneth': 0, 'c-ada': 0, 'c-tolu': 0, 'c-ngozi': 0, 'a-bayo': 54000, 'a-kunle': 120000, 'v-wuse': 0, 'v-utako': 0, 'v-deidei': 0, 'v-garki': 0, 'a-emeka': 86500, 'a-chidi': 42000, 'a-ibrahim': 61000, 'a-blessing': 23000, 'a-tunde': 9000, 'a-grace': 0, 'a-chinedu': 12000, 'a-david': 18000, 'a-femi': 30000, 'a-musa': 15000, 'a-kelechi': 27000, 'a-joy': 8000, 'a-tobi': 14000, 'a-amaka': 22000, 'a-funke': 17000, 's-sunday': 0, 's-garba': 0, 'a-segun': 19000, 'a-ikenna': 11000, 'v-mile3': 64500 - 60000, 'v-oilmill': 0, 'v-glass': 0, 'v-tradefair': 0 },
+    wallets: {},
     txns: {
       'v-mile3': [
         { id: 'xv3', label: 'Withdrawal to UBA •••• 1414', amount: 60000, kind: 'out', at: now - 8 * D },
@@ -370,6 +374,8 @@ export function seedState(now = Date.now()): AppState {
   play('allyfe-admin', { type: 'supportMessage', ticketId: help, text: 'Sorry about this, Ma. Can you send a photo of the stains? I will call Kunle today.' }, now - 4 * H);
   play('c-ngozi', { type: 'supportMessage', ticketId: help, text: 'Photo is on my phone, I will add it this evening. He still has not called.' }, now - 1 * H);
 
+  // Past payouts and refunds went through a minute after they were made.
+  for (const p of s.payouts ?? []) if (p.status === 'processing') Object.assign(p, { status: 'sent', sentAt: p.at + 60_000 });
   // Older alerts are already read; keep the last few unread so the bell has something to show.
   for (const list of Object.values(s.alerts)) list.forEach((a, i) => (a.read = i >= 3));
   s.sessionUserId = null;

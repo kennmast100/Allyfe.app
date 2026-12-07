@@ -14,7 +14,6 @@ import {
   categoriesIn,
   tiersFor,
   workmanshipOnly,
-  payBreakdown,
   TIER_FEATURES,
   WORK_OPTIONS,
   bidCharge,
@@ -31,6 +30,7 @@ import {
   rankArtisans,
   roleInfo,
   serviceName,
+  autoReleaseAt,
 } from '../domain/rules';
 import type { Artisan, Bid, Category, Job, QuoteLine, Tier } from '../domain/types';
 import { useApp } from '../store/store';
@@ -961,6 +961,11 @@ export function ClientJob({ job: j }: { job: Job }) {
         <div className="focus warn">
           <h4>{af} says the work is finished</h4>
           <p>Check the work{j.tier === 'Premium' ? ' (the supervisor has approved it)' : ''}. When you tap Job done, Allyfe releases the workmanship to {af}:</p>
+          {j.awaitingSince && (
+            <p className="small">
+              If you don't reply by <b>{new Date(autoReleaseAt(j.awaitingSince)).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</b>, Allyfe pays {af} automatically. Tap Not finished yet or Raise a concern before then if something is wrong.
+            </p>
+          )}
           <div className="card money sand">
             <div className="tot">
               <span>Workmanship released to {af}</span>
@@ -1137,13 +1142,12 @@ function BidRow({ bid: b, job }: { bid: Bid; job: Job }) {
 
 /* ---------------- Bid review (client confirm) ---------------- */
 export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
-  const { state, user, dispatch, go } = useApp();
+  const { state, dispatch, go } = useApp();
   const j = state.jobs.find((x) => x.id === jobId);
   const b = j?.bids.find((x) => x.id === bidId);
   if (!j || !b) return <BackBar />;
   const a = state.users[b.artisanId] as Artisan;
   const c = bidCharge(j, b);
-  const bal = state.wallets[user!.id] ?? 0;
   const af = firstName(a.name);
   return (
     <>
@@ -1187,7 +1191,7 @@ export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
           <span>{c.due >= 0 ? 'To pay now' : 'Refunded to you'}</span>
           <span>{formatNaira(Math.abs(c.due))}</span>
         </div>
-        {c.due > 0 && <PayHow due={c.due} wallet={bal} />}
+        {c.due > 0 && <PayHow due={c.due} />}
       </div>
       )}
       {c.payNow && (
@@ -1297,14 +1301,7 @@ export function RateJob({ jobId }: { jobId: string }) {
   );
 }
 
-/** How a payment is made: any small wallet balance first, the rest by card or bank transfer. */
-export function PayHow({ due, wallet }: { due: number; wallet: number }) {
-  const { fromWallet, byCard } = payBreakdown(due, wallet);
-  return (
-    <div className="small mt6">
-      {fromWallet > 0 && <>{formatNaira(fromWallet)} from your wallet{byCard > 0 ? ' + ' : '. '}</>}
-      {byCard > 0 && <>{formatNaira(byCard)} by card or bank transfer. </>}
-      You pay exactly this amount; nothing extra is kept in your wallet.
-    </div>
-  );
+/** How a payment is made: the exact amount by card or bank transfer, held by Allyfe for this job only. */
+export function PayHow({ due }: { due: number }) {
+  return <div className="small mt6">{formatNaira(due)} by card or bank transfer. Allyfe holds it for this job only and pays it out when you confirm. Nothing is stored in a wallet.</div>;
 }

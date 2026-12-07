@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DomainError, reduce, type Action, type BidDraft, type JobDraft } from './actions';
+import { DomainError, SYSTEM_USER, reduce, systemTick, type Action, type BidDraft, type JobDraft } from './actions';
 import { seedState } from './seed';
 import { viewFor } from './view';
-import { CLIENT_WALLET_MAX, addRating, billableMaterials, combineOffers, journeyIndex, journeySteps, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
+import { addRating, billableMaterials, combineOffers, journeyIndex, journeySteps, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
 import type { AppState, Artisan, Job } from './types';
 
 // Monday 2 Nov 2026, 09:00 local time.
@@ -21,6 +21,8 @@ const CLIENT_START: Record<string, number> = { 'c-kenneth': 400000, 'c-ada': 300
 const flow = (st: AppState, uid: string) =>
   // 'out' lines on a client's list are records (money released to others, or sent back to their card), not wallet moves.
   (st.txns[uid] ?? []).reduce((n, x) => n + (x.kind === 'in' ? x.amount : x.kind === 'hold' ? -x.amount : 0), 0);
+/** Everything Allyfe has paid out (or is paying out) to a provider's bank account. */
+const paid = (st: AppState, uid: string) => (st.payouts ?? []).filter((p) => p.userId === uid && p.kind === 'payout').reduce((n, p) => n + p.amount, 0);
 const bal = (st: AppState, uid: string) => (CLIENT_START[uid] ?? 0) + flow(st, uid) - flow(seedState(T0), uid);
 
 const WED = '2026-11-04';
@@ -190,7 +192,7 @@ describe('the full journey', () => {
     s = as(s, 'r-ifeoma', { type: 'dispatchPO', jobId: job.id, poId: po.id, waybill: 'Rider Musa' }); // Allyfe picks it up
     expect(J(s, job.id).status).toBe('materials_on_the_way');
     s = as(s, 'c-kenneth', { type: 'receivePO', jobId: job.id, poId: po.id, received: {} });
-    expect(s.wallets['v-oilmill']).toBe(28100);
+    expect(paid(s, 'v-oilmill')).toBe(28100);
     // Allyfe's fee on the materials (1,405) is earned on delivery; the workmanship and its fee (1,000) stay held.
     expect(J(s, job.id).escrow).toBe(21000);
     expect(J(s, job.id).supply!.status).toBe('complete');
@@ -202,10 +204,10 @@ describe('the full journey', () => {
     at(new Date(2026, 10, 4, 9).getTime());
     s = as(s, 'a-ibrahim', { type: 'startWork', jobId: job.id }, { type: 'finishWork', jobId: job.id });
     expect(s.alerts['c-kenneth'][0].text).toMatch(/finished/);
-    const before = s.wallets['a-ibrahim'];
+    const before = paid(s, 'a-ibrahim');
     s = as(s, 'c-kenneth', { type: 'completeJob', jobId: job.id });
     // ₦20,000 service fee minus the 5% Allyfe fee on a Basic job.
-    expect(s.wallets['a-ibrahim']).toBe(before + 19000);
+    expect(paid(s, 'a-ibrahim')).toBe(before + 19000);
     // Allyfe: 1,405 client fee on materials + 1,000 client fee on workmanship + 1,000 (5%) from the artisan.
     expect(s.wallets['allyfe'] - seedState(T0).wallets['allyfe']).toBe(3405);
     expect(J(s, job.id).escrow).toBe(0);
@@ -241,17 +243,17 @@ describe('the full journey', () => {
   it('applies the 10% rule to the service fee; only an admin releases it; the materials stay with the client', () => {
     let { s, job } = delivered();
     const before = bal(s, 'c-kenneth');
-    const ibrahim = seedState(T0).wallets['a-ibrahim'];
+    const ibrahim = paid(seedState(T0), 'a-ibrahim');
     s = as(s, 'a-ibrahim', { type: 'flagMisdescribed', jobId: job.id });
     expect(s.jobs[0].status).toBe('not_as_described');
     expect(bal(s, 'c-kenneth')).toBe(before + 18000 + 1000); // 90% of the workmanship, plus Allyfe's fee on it
-    expect(s.wallets['a-ibrahim']).toBe(ibrahim); // the 10% is held, not paid
+    expect(paid(s, 'a-ibrahim')).toBe(ibrahim); // the 10% is held, not paid
     expect(s.jobs[0]).toMatchObject({ escrow: 2000, misdescribed: { fee: 2000 } });
     expect(s.alerts['allyfe-admin'][0].text).toMatch(/not as described/);
     for (const who of ['a-ibrahim', 'c-kenneth', 'r-ifeoma']) expect(() => as(s, who, { type: 'decideMisdescribed', jobId: job.id, release: true, note: 'ok' })).toThrow(/Only admins/);
     expect(() => as(s, 'allyfe-admin', { type: 'decideMisdescribed', jobId: job.id, release: true, note: ' ' })).toThrow(/short reason/);
     s = as(s, 'allyfe-admin', { type: 'decideMisdescribed', jobId: job.id, release: true, note: 'Photos show a second bathroom not in the description.' });
-    expect(s.wallets['a-ibrahim'] - ibrahim).toBe(2000);
+    expect(paid(s, 'a-ibrahim') - ibrahim).toBe(2000);
     expect(s.jobs[0].escrow).toBe(0);
     expect(() => as(s, 'allyfe-admin', { type: 'decideMisdescribed', jobId: job.id, release: false, note: 'again' })).toThrow(/already been decided/);
   });
@@ -382,7 +384,7 @@ describe('sample projects', () => {
     expect(s2.supply!.refunded).toBe(214); // ₦200 left over plus the 7% Premium fee on it
     expect(s2.history.some((h) => /substitutes are technically suitable/.test(h.label))).toBe(true);
     expect(s2.history.some((h) => /Supervisor approved/.test(h.label))).toBe(true);
-    expect(s.wallets['a-kunle'] - 120000).toBe(162000); // 180,000 less the 10% Premium fee
+    expect(paid(s, 'a-kunle')).toBe(162000); // 180,000 less the 10% Premium fee
     expect(bal(s, 'c-tolu')).toBe(150000);
     expect(bal(s, 'c-ngozi')).toBe(500000);
   });
@@ -593,7 +595,7 @@ describe('Allyfe Supply rules', () => {
     s = as(s, 'v-oilmill', { type: 'confirmPO', jobId: job.id, poId: po.id, confirmed: {} });
     s = as(s, 'r-ifeoma', { type: 'dispatchPO', jobId: job.id, poId: po.id, waybill: 'GIG 1' }); // Allyfe picks it up
     s = as(s, 'c-kenneth', { type: 'receivePO', jobId: job.id, poId: po.id, received: { [ptfe]: 1 } });
-    expect(s.wallets['v-oilmill']).toBe(28100 - 300);
+    expect(paid(s, 'v-oilmill')).toBe(28100 - 300);
     expect(supplyNeed(J(s, job.id).supply!)[ptfe]).toBe(1);
     expect(J(s, job.id).status).toBe('awarded');
   });
@@ -668,9 +670,9 @@ describe('Allyfe fee', () => {
     at(new Date(2026, 10, 4, 9).getTime());
     s = as(s, 'a-ibrahim', { type: 'startWork', jobId: job.id }, { type: 'finishWork', jobId: job.id });
     s = run(s, { type: 'supervisorApprove', jobId: job.id });
-    const before = s.wallets['a-ibrahim'];
+    const before = paid(s, 'a-ibrahim');
     s = as(s, 'c-kenneth', { type: 'completeJob', jobId: job.id });
-    expect(s.wallets['a-ibrahim']).toBe(before + 27000);
+    expect(paid(s, 'a-ibrahim')).toBe(before + 27000);
     expect(s.wallets['allyfe'] - seedState(T0).wallets['allyfe']).toBe(3000 + 2100);
     expect(bal(s, 'c-kenneth')).toBe(400000 - 30000 - 2100); // workmanship plus the 7% Allyfe service fee
   });
@@ -693,7 +695,7 @@ describe('delivery by Allyfe', () => {
     expect(s.alerts['c-kenneth'][0].text).toMatch(/on the way.*Allyfe rider Musa/);
     const allyfe = s.wallets['allyfe'];
     s = as(s, 'c-kenneth', { type: 'receivePO', jobId: job.id, poId: po.id, received: {} });
-    expect(s.wallets['v-oilmill']).toBe(28100); // goods only
+    expect(paid(s, 'v-oilmill')).toBe(28100); // goods only
     expect(s.wallets['allyfe'] - allyfe).toBe(3000 + 1555); // delivery, plus the client fee on materials and delivery
     expect(J(s, job.id).escrow).toBe(21000);
   });
@@ -758,7 +760,7 @@ describe('refusing materials', () => {
     expect(() => as(s, 'c-kenneth', { type: 'refusePO', jobId: job.id, poId: po.id, reason: 'Made up', note: '' })).toThrow(/reason/);
     expect(() => as(s, 'c-kenneth', { type: 'refusePO', jobId: job.id, poId: po.id, reason: 'Other', note: '' })).toThrow(/what is wrong/);
     s = as(s, 'c-kenneth', { type: 'refusePO', jobId: job.id, poId: po.id, reason: 'Poor quality or substandard', note: 'Tap is plastic, not chrome' });
-    expect(s.wallets['v-oilmill']).toBe(0);
+    expect(paid(s, 'v-oilmill')).toBe(0);
     expect(J(s, job.id).status).toBe('awarded');
     expect(J(s, job.id).supply!.status).toBe('sourcing');
     expect(J(s, job.id).escrow).toBe(50505); // still held for the materials, workmanship and fee
@@ -767,14 +769,14 @@ describe('refusing materials', () => {
     expect(J(s, job.id).supply!.orders[0].refusal!.pickedUpAt).toBeDefined();
     expect(() => as(s, 'v-oilmill', { type: 'collectRefusedPO', jobId: job.id, poId: po.id })).toThrow(/Already/);
     // Another vendor supplies it properly and is paid on receipt.
-    const mile3Before = s.wallets['v-mile3'];
+    const mile3Before = paid(s, 'v-mile3');
     s = offerAll(s, job.id, 'v-mile3');
     s = approveAndOrder(s, job.id, 'single', 'v-mile3');
     const po2 = J(s, job.id).supply!.orders[1];
     s = as(s, 'v-mile3', { type: 'confirmPO', jobId: job.id, poId: po2.id, confirmed: {} });
     s = as(s, 'r-ifeoma', { type: 'dispatchPO', jobId: job.id, poId: po2.id, waybill: 'GIG 4471' }); // Allyfe picks it up
     s = as(s, 'c-kenneth', { type: 'receivePO', jobId: job.id, poId: po2.id, received: {} });
-    expect(s.wallets['v-mile3']).toBe(mile3Before + 28100);
+    expect(paid(s, 'v-mile3')).toBe(mile3Before + 28100);
     expect(J(s, job.id).status).toBe('ready');
   });
 });
@@ -975,32 +977,107 @@ describe('supervisors', () => {
   });
 });
 
-describe('client payments', () => {
-  it('charge exactly what is due, using any small wallet balance first', () => {
-    let { s, job } = posted();
-    s.wallets['c-kenneth'] = 5000;
-    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [] }) });
-    s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: J(s, job.id).bids[0].id });
-    // 20,000 workmanship + 5% fee = 21,000: 5,000 from the wallet and 16,000 by card.
-    expect(s.wallets['c-kenneth']).toBe(0);
-    expect(s.txns['c-kenneth'][0]).toMatchObject({ amount: 21000, kind: 'hold' });
-    expect(s.txns['c-kenneth'][0].label).toMatch(/₦5,000 from wallet, ₦16,000 by card/);
-    expect(J(s, job.id).escrow).toBe(21000);
-  });
-  it('keep only a small balance: bigger refunds go back to the card or account', () => {
+describe('no wallets: payouts and refunds', () => {
+  const tick = (s: AppState, now: number) => systemTick(s, now, { simulatePayouts: true }) ?? s;
+  it('charges clients in full by card or transfer, and refunds to the card or account', () => {
     let { s, job } = awarded();
     s = offerAll(s, job.id, 'v-oilmill');
     s = approveAndOrder(s, job.id, 'single', 'v-oilmill');
+    expect(s.txns['c-kenneth'][0].label).toMatch(/card or bank transfer/);
+    expect(s.wallets['c-kenneth']).toBeUndefined();
     s = as(s, 'c-kenneth', { type: 'requestRefund', jobId: job.id });
-    expect(s.wallets['c-kenneth']).toBe(CLIENT_WALLET_MAX);
-    expect(s.txns['c-kenneth'][0]).toMatchObject({ kind: 'out', label: 'Sent back to the card or account you paid with' });
-    s = as(s, 'c-kenneth', { type: 'withdraw', amount: CLIENT_WALLET_MAX });
-    expect(s.wallets['c-kenneth']).toBe(0);
+    const rf = s.payouts![0];
+    expect(rf).toMatchObject({ kind: 'refund', userId: 'c-kenneth', status: 'processing', to: 'the card or account you paid with', jobId: job.id });
+    expect(rf.amount).toBe(bal(s, 'c-kenneth') - bal(seedState(T0), 'c-kenneth') + rf.amount - 0); // everything held came back
+    s = tick(s, clock);
+    expect(s.payouts![0].status).toBe('sent');
   });
-  it('have no top-ups', () => {
+  it('pays the vendor and the artisan straight to their bank when the client confirms', () => {
+    let { s, job } = delivered();
+    const vp = s.payouts!.find((p) => p.userId === 'v-oilmill' && p.jobId === job.id)!;
+    expect(vp).toMatchObject({ kind: 'payout', amount: 28100, status: 'processing' });
+    expect(s.alerts['v-oilmill'][0].text).toMatch(/on its way to/);
+    at(new Date(2026, 10, 4, 9).getTime());
+    s = as(s, 'a-ibrahim', { type: 'startWork', jobId: job.id }, { type: 'finishWork', jobId: job.id });
+    s = as(s, 'c-kenneth', { type: 'completeJob', jobId: job.id });
+    expect(s.payouts![0]).toMatchObject({ userId: 'a-ibrahim', amount: 19000, kind: 'payout' });
+    expect(s.wallets['a-ibrahim']).toBeUndefined();
+    s = tick(s, clock);
+    expect((s.payouts ?? []).every((p) => p.status === 'sent')).toBe(true);
+  });
+  it("fails a payout to someone without a confirmed bank account until they add one", () => {
+    let { s, job } = delivered();
+    delete s.users['v-oilmill'].payoutTo;
+    // Re-run the vendor's payout as if it had just been made.
+    const vp = s.payouts!.find((p) => p.userId === 'v-oilmill')!;
+    vp.status = 'processing';
+    s = tick(s, clock);
+    expect(s.payouts!.find((p) => p.id === vp.id)!).toMatchObject({ status: 'failed' });
+    expect(s.alerts['allyfe-admin'][0].text).toMatch(/failed/);
+    // The name must match the shop or its owner.
+    expect(() => as(s, 'v-oilmill', { type: 'setPayoutAccount', bank: { bankName: 'GTBank', accountNumber: '0123456789', accountName: 'Somebody Else' } })).toThrow(/doesn't match/);
+    s = as(s, 'v-oilmill', { type: 'setPayoutAccount', bank: { bankName: 'GTBank', accountNumber: '0123456789', accountName: (s.users['v-oilmill'] as { ownerName: string }).ownerName.toUpperCase() } });
+    expect(s.payouts!.find((p) => p.id === vp.id)!).toMatchObject({ status: 'processing', attempts: 2, to: 'GTBank •••• 6789' });
+    s = tick(s, clock);
+    expect(s.payouts!.find((p) => p.id === vp.id)!.status).toBe('sent');
+    void job;
+  });
+  it('lets an admin retry a failed payout, and keeps payout results to the server', () => {
+    let { s } = delivered();
+    const vp = s.payouts![0];
+    expect(() => as(s, 'v-oilmill', { type: 'settlePayout', payoutId: vp.id, ok: true })).toThrow(/Only Allyfe/);
+    s = reduce({ ...s, sessionUserId: SYSTEM_USER }, { type: 'settlePayout', payoutId: vp.id, ok: false, reason: 'Account closed.' }, clock);
+    expect(() => as(s, 'v-oilmill', { type: 'retryPayout', payoutId: vp.id })).toThrow(/admin/);
+    s = as(s, 'allyfe-admin', { type: 'retryPayout', payoutId: vp.id });
+    expect(s.payouts![0]).toMatchObject({ status: 'processing', attempts: 2 });
+  });
+  it('releases payment automatically 3 days after the work is finished if the client says nothing', () => {
+    let { s, job } = delivered();
+    const fin = new Date(2026, 10, 4, 9).getTime();
+    at(fin);
+    s = as(s, 'a-ibrahim', { type: 'startWork', jobId: job.id }, { type: 'finishWork', jobId: job.id });
+    expect(s.alerts['c-kenneth'][0].text).toMatch(/within 3 days/);
+    expect(J(tick(s, fin + 71 * 3600_000), job.id).status).toBe('awaiting_client');
+    s = tick(s, fin + 73 * 3600_000);
+    expect(J(s, job.id).status).toBe('completed');
+    expect(s.payouts!.find((p) => p.userId === 'a-ibrahim' && p.jobId === job.id)).toMatchObject({ amount: 19000, status: 'sent' });
+    expect(s.alerts['c-kenneth'][0].text).toMatch(/Allyfe paid/);
+  });
+  it("doesn't release automatically once the client raises a concern", () => {
+    let { s, job } = delivered();
+    const fin = new Date(2026, 10, 4, 9).getTime();
+    at(fin);
+    s = as(s, 'a-ibrahim', { type: 'startWork', jobId: job.id }, { type: 'finishWork', jobId: job.id });
+    s = as(s, 'c-kenneth', { type: 'raiseConcern', jobId: job.id });
+    s = tick(s, fin + 100 * 3600_000);
+    expect(J(s, job.id).status).toBe('disputed');
+  });
+  it('pays the vendor automatically 3 days after dispatch if the client neither confirms nor refuses', () => {
+    let { s, job } = awarded();
+    s = offerAll(s, job.id, 'v-oilmill');
+    s = approveAndOrder(s, job.id, 'single', 'v-oilmill');
+    const po = J(s, job.id).supply!.orders[0];
+    s = as(s, 'v-oilmill', { type: 'confirmPO', jobId: job.id, poId: po.id, confirmed: {} });
+    s = as(s, 'r-ifeoma', { type: 'dispatchPO', jobId: job.id, poId: po.id, waybill: 'Rider Musa, 0803 555 0101' });
+    expect(s.alerts['c-kenneth'][0].text).toMatch(/within 3 days/);
+    s = tick(s, clock + 73 * 3600_000);
+    expect(J(s, job.id).supply!.orders[0].status).toBe('received');
+    expect(s.payouts!.some((p) => p.userId === 'v-oilmill' && p.amount === 28100)).toBe(true);
+  });
+  it('has nothing due the moment the demo data is reset', () => {
     at(T0);
-    expect(() => as(seedState(T0), 'c-kenneth', { type: 'topUp', amount: 100000 } as unknown as Action)).toThrow();
-    expect(Object.values(seedState(T0).wallets).length).toBeGreaterThan(0);
-    for (const id of Object.keys(CLIENT_START)) expect(seedState(T0).wallets[id]).toBeLessThanOrEqual(CLIENT_WALLET_MAX);
+    expect(systemTick(seedState(T0), T0, { simulatePayouts: true })).toBeNull();
+  });
+  it('only signs up artisans and vendors whose bank account is in their own name', () => {
+    at(T0);
+    const profile = {
+      role: 'artisan' as const, name: 'Ngozi Peters', city: 'Lagos' as const, area: 'Yaba', kind: 'individual' as const, teamName: '', teamMembers: [], trade: 'Barber' as const,
+      categories: [], specialisations: [], years: 3, bio: '', bank: { bankName: 'Kuda', accountNumber: '1234567890', accountName: 'John Doe' },
+    };
+    expect(() => reduce(seedState(T0), { type: 'registerUser', phone: '08035550199', profile }, T0, 'reg00001')).toThrow(/doesn't match your name/);
+    const s = reduce(seedState(T0), { type: 'registerUser', phone: '08035550199', profile: { ...profile, bank: { ...profile.bank, accountName: 'PETERS NGOZI A.' } } }, T0, 'reg00002');
+    const u = s.users[s.sessionUserId!];
+    expect(u.payoutTo).toMatchObject({ accountName: 'PETERS NGOZI A.' });
+    expect(viewFor(s, 'c-kenneth').users[u.id].payoutTo).toBeUndefined();
   });
 });

@@ -40,7 +40,21 @@ export type ImageRef = string;
 export type VerificationStatus = 'none' | 'partial' | 'review' | 'verified';
 export type Verification = { status: VerificationStatus; files: Record<string, ImageRef> };
 
-export type BaseUser = { id: string; role: Role; name: string; phone: string; avatar: AvatarSpec; area: string; city: City };
+export type BaseUser = {
+  id: string;
+  role: Role;
+  name: string;
+  phone: string;
+  avatar: AvatarSpec;
+  area: string;
+  city: City;
+  /**
+   * Where Allyfe sends this person's money: the payment provider's transfer recipient (Paystack
+   * `recipient_code`), created at sign-up after the bank confirmed the account name. Never sent to anyone else.
+   * People without one can't be paid until an admin sorts out their bank details.
+   */
+  payoutTo?: { recipient: string; accountName: string };
+};
 export type Client = BaseUser & { role: 'client'; bank: string };
 
 export type Apprentice = { id: string; name: string; phone: string; photo: ImageRef; addedAt: number };
@@ -179,6 +193,8 @@ export type PurchaseOrder = {
   status: POStatus;
   waybill?: string;
   paid?: number;
+  /** When Allyfe's rider picked it up: the client has AUTO_RELEASE_HOURS from here to confirm or refuse. */
+  dispatchedAt?: number;
   /** Set when the client refuses the delivery; Allyfe returns the goods to the vendor, who confirms receipt. */
   refusal?: { reason: string; note: string; at: number; pickedUpAt?: number };
   at: number;
@@ -251,6 +267,8 @@ export type Job = {
   scheduledDay?: string;
   serviceFee?: number;
   /** Money Allyfe is holding for this job right now. */
+  /** When the job last reached "awaiting client" (work finished or supervisor approved): starts the auto-release clock. */
+  awaitingSince?: number;
   escrow: number;
   /** Allyfe Supply procurement request, created when the client accepts a quotation with materials. */
   supply?: Supply;
@@ -288,6 +306,30 @@ export type StockItem = { name: string; price: number; unit: string };
 export type Post = { id: string; authorId: string; image: ImageRef; text: string; likes: string[]; comments: Comment[]; at: number; stock?: StockItem };
 
 export type TxnKind = 'in' | 'out' | 'hold';
+
+/**
+ * Money leaving Allyfe: a payout to a provider's bank account (vendor, artisan, representative, supervisor)
+ * or a refund to the card or account the client paid with. Allyfe keeps no balances for anyone: money is
+ * held only for a job, then sent out through the payment provider (Paystack Transfers / Refunds).
+ */
+export type PayoutStatus = 'processing' | 'sent' | 'failed';
+export type Payout = {
+  id: string;
+  ref: string;
+  kind: 'payout' | 'refund';
+  userId: string;
+  amount: number;
+  label: string;
+  jobId?: string;
+  /** Where it goes, as the person sees it: "GTBank •••• 4471", or "the card or account you paid with". */
+  to: string;
+  status: PayoutStatus;
+  /** Tries so far; failed payouts are retried by an admin once the problem is fixed. */
+  attempts: number;
+  reason?: string;
+  at: number;
+  sentAt?: number;
+};
 export type Txn = { id: string; label: string; amount: number; kind: TxnKind; at: number };
 
 export type Alert = { id: string; text: string; at: number; read: boolean; jobId?: string; ticketId?: string };
@@ -316,11 +358,17 @@ export type AppState = {
   users: Record<string, User>;
   jobs: Job[];
   posts: Post[];
+  /**
+   * Only Allyfe's own revenue account ('allyfe'). People have no balances: they are paid out to their bank
+   * (see `payouts`). Older saved data may still hold small balances, which can be paid out from the Payments screen.
+   */
   wallets: Record<string, number>;
   txns: Record<string, Txn[]>;
   alerts: Record<string, Alert[]>;
   favourites: Record<string, string[]>;
   /** Support chats. Optional so data saved before support existed still loads. */
   tickets?: SupportTicket[];
+  /** Every payout and refund, newest first. Optional so older saved data still loads. */
+  payouts?: Payout[];
   seq: number;
 };

@@ -24,7 +24,9 @@ describe('what each person can see', () => {
 
   it("never sends anyone else's bank details, verification documents, wallet or alerts", () => {
     const v = viewFor(s, 'c-kenneth');
-    expect(Object.keys(v.wallets)).toEqual(['c-kenneth']);
+    expect(Object.keys(v.wallets).every((k) => k === 'c-kenneth')).toBe(true);
+    expect((v.payouts ?? []).every((p) => p.userId === 'c-kenneth')).toBe(true);
+    expect(Object.values(v.users).every((u) => u.id === 'c-kenneth' || !u.payoutTo)).toBe(true);
     expect(Object.keys(v.alerts).every((k) => k === 'c-kenneth')).toBe(true);
     for (const u of Object.values(v.users)) {
       if (u.id === 'c-kenneth') continue;

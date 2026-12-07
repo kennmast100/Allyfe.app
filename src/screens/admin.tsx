@@ -5,6 +5,7 @@ import { CLOSED_STATUSES, formatNaira } from '../domain/rules';
 import type { Job } from '../domain/types';
 import { useApp } from '../store/store';
 import { History, JobDetails } from './client';
+import { PayoutRow } from './shared';
 
 const pending = (j: Job) => !!j.misdescribed && !j.misdescribed.decided;
 
@@ -14,6 +15,8 @@ export function AdminHome() {
   const cases = state.jobs.filter((j) => j.misdescribed).sort((a, b) => Number(pending(b)) - Number(pending(a)) || b.misdescribed!.at - a.misdescribed!.at);
   const open = cases.filter(pending);
   const disputes = state.jobs.filter((j) => j.status === 'disputed' && !j.misdescribed);
+  const failed = (state.payouts ?? []).filter((p) => p.status === 'failed');
+  const processing = (state.payouts ?? []).filter((p) => p.status === 'processing').length;
   return (
     <>
       <TopBar />
@@ -25,6 +28,20 @@ export function AdminHome() {
         </div>
         <span className="vbadge">Allyfe staff</span>
       </div>
+      {failed.length > 0 && (
+        <>
+          <h3>Payouts that failed ({failed.length})</h3>
+          <p className="small m0 mb8">The bank refused these. Ask the person to fix their bank account (it is sent again automatically when they do), or send it again here.</p>
+          {failed.map((p) => (
+            <PayoutRow key={p.id} p={p} admin />
+          ))}
+        </>
+      )}
+      {processing > 0 && (
+        <p className="small">
+          {processing} payout{processing > 1 ? 's' : ''} processing.
+        </p>
+      )}
       <h3>Visit fees to decide ({open.length})</h3>
       <p className="small m0 mb8">
         An artisan marked these jobs not as described. Allyfe holds 10% of the workmanship until you check the job against the client's description and photos. Only you can release it to the artisan.

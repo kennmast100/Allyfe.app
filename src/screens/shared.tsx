@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Avatar, Icon, Logo, Picture, SCENE_KEYS } from '../components/art';
-import { BackBar, Empty, Lightbox, MediaInput, Stars, TopBar, VTick, timeAgo } from '../components/ui';
-import { formatNaira, CLIENT_WALLET_MAX } from '../domain/rules';
-import type { Artisan, User } from '../domain/types';
+import { BackBar, Empty, Lightbox, MediaInput, Notice, Stars, TopBar, VTick, timeAgo } from '../components/ui';
+import { BANKS, formatNaira, paidOut } from '../domain/rules';
+import type { Artisan, BankDetails, Payout, User } from '../domain/types';
 import { useApp } from '../store/store';
 
 /* ---------------- Feed ---------------- */
@@ -217,73 +217,167 @@ export function Composer() {
   );
 }
 
-/* ---------------- Wallet ---------------- */
+/* ---------------- Payments (clients) and payouts (artisans, vendors, staff) ---------------- */
+const PAYOUT_STATUS: Record<Payout['status'], [string, string]> = { processing: ['Processing', 'warn'], sent: ['Sent', 'good'], failed: ['Failed', 'bad'] };
+
+/** One payout or refund with its status. Admins see whose it is and can send a failed one again. */
+export function PayoutRow({ p, admin }: { p: Payout; admin?: boolean }) {
+  const { state, dispatch } = useApp();
+  const [label, tone] = PAYOUT_STATUS[p.status];
+  return (
+    <div className="txn">
+      <span className={'txn-ic ' + (p.status === 'failed' ? 'out' : 'in')}>{p.kind === 'refund' ? '↩' : '→'}</span>
+      <div>
+        <div className="t13 w600">{p.label}</div>
+        <div className="small">
+          {admin && <>{state.users[p.userId]?.name ?? 'Unknown'} · </>}
+          {p.ref} · to {p.to} · {new Date(p.sentAt ?? p.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+        </div>
+        {p.status === 'failed' && p.reason && <div className="small err-t">{p.reason}</div>}
+        {admin && p.status === 'failed' && (
+          <button className="btn sm secondary mt6" onClick={() => dispatch({ type: 'retryPayout', payoutId: p.id }, `${p.ref} is being sent again.`)}>
+            Send again
+          </button>
+        )}
+      </div>
+      <div className="right">
+        <span className="txn-a in">{formatNaira(p.amount)}</span>
+        <span className={'tag ' + tone}>{label}</span>
+      </div>
+    </div>
+  );
+}
+
+const NO_BANK: BankDetails = { bankName: '', accountNumber: '', accountName: '' };
+
+/** The bank account payouts go to, and a form to change it (the name is checked against the bank). */
+function PayoutAccount() {
+  const { user, dispatch } = useApp();
+  const [open, setOpen] = useState(false);
+  const [b, setB] = useState<BankDetails>(NO_BANK);
+  if (!user || user.role === 'client' || user.role === 'admin') return null;
+  const to = user.payoutTo;
+  const save = () => {
+    if (dispatch({ type: 'setPayoutAccount', bank: b }, 'Bank account confirmed.')) {
+      setOpen(false);
+      setB(NO_BANK);
+    }
+  };
+  return (
+    <div className="card mt12">
+      <div className="small">Payouts go to</div>
+      <b className="t13">{user.bank || 'No bank account yet'}</b>
+      {to && <div className="small">Account name confirmed: {to.accountName}</div>}
+      {!open ? (
+        <button className="btn sm secondary mt8" onClick={() => setOpen(true)}>
+          {to ? 'Change bank account' : 'Add bank account'}
+        </button>
+      ) : (
+        <>
+          <label className="f" htmlFor="pbank">
+            Bank
+          </label>
+          <select id="pbank" value={b.bankName} onChange={(e) => setB({ ...b, bankName: e.target.value })}>
+            <option value="">Choose your bank…</option>
+            {BANKS.map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+          <label className="f" htmlFor="pacct">
+            Account number
+          </label>
+          <input id="pacct" type="text" inputMode="numeric" placeholder="10 digits" value={b.accountNumber} onChange={(e) => setB({ ...b, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 10) })} />
+          <label className="f" htmlFor="pname">
+            Account name
+          </label>
+          <input id="pname" type="text" placeholder="As it appears at the bank" value={b.accountName} onChange={(e) => setB({ ...b, accountName: e.target.value })} />
+          <p className="small mt6">
+            It must be in your own name{user.role === 'vendor' ? ' or your shop’s name' : user.role === 'artisan' && user.kind === 'team' ? ' or your team’s name' : ''}. Allyfe checks the name with the bank.
+          </p>
+          <div className="row mt8">
+            <button className="btn sm primary" onClick={save}>
+              Save account
+            </button>
+            <button className="btn sm secondary" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Wallet() {
   const { state, user, dispatch } = useApp();
-  const [amount, setAmount] = useState('');
   if (!user) return null;
-  const bal = state.wallets[user.id] ?? 0;
-  const held =
-    user.role === 'client'
-      ? state.jobs.filter((j) => j.clientId === user.id).reduce((s, j) => s + j.escrow, 0)
-      : user.role === 'artisan'
-        ? state.jobs.filter((j) => j.artisanId === user.id).reduce((s, j) => s + j.escrow, 0)
-        : 0;
+  const client = user.role === 'client';
+  // Only balances left from before Allyfe stopped keeping wallets.
+  const legacy = state.wallets[user.id] ?? 0;
+  const held = client
+    ? state.jobs.filter((j) => j.clientId === user.id).reduce((s, j) => s + j.escrow, 0)
+    : user.role === 'artisan'
+      ? state.jobs.filter((j) => j.artisanId === user.id).reduce((s, j) => s + j.escrow, 0)
+      : 0;
+  const mine = (state.payouts ?? []).filter((p) => p.userId === user.id);
+  const failed = mine.filter((p) => p.status === 'failed');
   const txns = state.txns[user.id] ?? [];
-  const bank = 'bank' in user ? user.bank : '';
-  const amt = Number(amount.replace(/\D/g, '')) || 0;
   return (
     <>
       <TopBar />
-      <h2>Wallet</h2>
+      <h2>{client ? 'Payments' : 'Payouts'}</h2>
       <div className="wallet">
-        <small>Available balance</small>
-        <div className="bal">{formatNaira(bal)}</div>
-        {held > 0 && <div className="esc">{user.role === 'client' ? `${formatNaira(held)} held by Allyfe for your active jobs` : `${formatNaira(held)} on the way when clients confirm`}</div>}
-        <div className="row mt12">
-          {user.role === 'client' ? (
-            <button className="btn sm ghost-light" disabled={!bal} onClick={() => dispatch({ type: 'withdraw', amount: bal }, `${formatNaira(bal)} sent back to the card or account you paid with.`)}>
-              Send {formatNaira(bal)} back to my card or account
+        <small>{client ? 'Held by Allyfe for your active jobs' : 'Paid to your bank so far'}</small>
+        <div className="bal">{formatNaira(client ? held : paidOut(state, user.id))}</div>
+        {!client && held > 0 && <div className="esc">{formatNaira(held)} on the way when clients confirm</div>}
+        {legacy > 0 && (
+          <div className="row mt12">
+            <button className="btn sm ghost-light" onClick={() => dispatch({ type: 'withdraw', amount: legacy }, `${formatNaira(legacy)} is on its way.`)}>
+              Pay out my old balance of {formatNaira(legacy)}
             </button>
-          ) : (
-            <button className="btn sm ghost-light" disabled={!bal} onClick={() => dispatch({ type: 'withdraw', amount: amt || bal }, `${formatNaira(amt || bal)} sent to ${bank}.`) && setAmount('')}>
-              Withdraw {amt ? formatNaira(amt) : 'all'} to bank
-            </button>
-          )}
-        </div>
-      </div>
-      {user.role !== 'client' && (
-        <>
-          <label className="f" htmlFor="amt">
-            Amount <em>(optional)</em>
-          </label>
-          <input id="amt" type="text" inputMode="numeric" placeholder="₦0" value={amount} onChange={(e) => setAmount(e.target.value)} />
-        </>
-      )}
-      <p className="small mt10">
-        {user.role === 'client'
-          ? `You pay for each job when you accept it, by card or bank transfer: exactly what is due, no top-ups. Allyfe holds it and pays the artisan only when you tap Job done. Small savings or refunds (up to ${formatNaira(CLIENT_WALLET_MAX)}) stay here and are used first next time; anything more goes straight back to the card or account you paid with.`
-          : user.role === 'artisan'
-            ? `Job payments land here when the client confirms. Withdraw to ${bank}.`
-            : `Materials payments land here when the client confirms delivery. Withdraw to ${bank}.`}
-      </p>
-      <h3>Transactions</h3>
-      {txns.length ? (
-        txns.map((x) => (
-          <div className="txn" key={x.id}>
-            <span className={'txn-ic ' + x.kind}>{x.kind === 'in' ? '+' : x.kind === 'hold' ? '⏸' : '−'}</span>
-            <div>
-              <div className="t13 w600">{x.label}</div>
-              <div className="small">{new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</div>
-            </div>
-            <span className={'txn-a ' + (x.kind === 'in' ? 'in' : '')}>
-              {x.kind === 'in' ? '+' : '−'}
-              {formatNaira(x.amount)}
-            </span>
           </div>
-        ))
+        )}
+      </div>
+      <p className="small mt10">
+        {client
+          ? 'You pay for each job when you accept it, by card or bank transfer: exactly what is due. Allyfe holds it for that job only and pays the artisan when you tap Job done (or automatically 3 days after the work is finished, if you don’t reply). Refunds go straight back to the card or account you paid with. Allyfe keeps no wallet for you.'
+          : user.role === 'vendor'
+            ? 'When the client confirms delivery (or 3 days after pickup, if they don’t reply), Allyfe sends the materials payment straight to your bank. Allyfe keeps no wallet for you.'
+            : 'When the client confirms the job (or 3 days after you finish, if they don’t reply), Allyfe sends your pay straight to your bank. Allyfe keeps no wallet for you.'}
+      </p>
+      {failed.length > 0 && (
+        <Notice>
+          {failed.length === 1 ? 'A payout' : `${failed.length} payouts`} could not be sent. {failed[0].reason} Add or change your bank account below and it will be sent again.
+        </Notice>
+      )}
+      <PayoutAccount />
+      <h3>{client ? 'Refunds' : 'Payouts'}</h3>
+      {mine.length ? (
+        mine.map((p) => <PayoutRow key={p.id} p={p} />)
       ) : (
-        <Empty title="No transactions yet">Payments will show here.</Empty>
+        <Empty title={client ? 'No refunds' : 'No payouts yet'}>{client ? 'Refunds to your card or account show here.' : 'Each payment to your bank shows here with its status.'}</Empty>
+      )}
+      {client && (
+        <>
+          <h3>What you paid</h3>
+          {txns.length ? (
+            txns.map((x) => (
+              <div className="txn" key={x.id}>
+                <span className={'txn-ic ' + x.kind}>{x.kind === 'in' ? '+' : x.kind === 'hold' ? '⏸' : '−'}</span>
+                <div>
+                  <div className="t13 w600">{x.label}</div>
+                  <div className="small">{new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</div>
+                </div>
+                <span className={'txn-a ' + (x.kind === 'in' ? 'in' : '')}>
+                  {x.kind === 'in' ? '+' : '−'}
+                  {formatNaira(x.amount)}
+                </span>
+              </div>
+            ))
+          ) : (
+            <Empty title="No payments yet">Payments will show here.</Empty>
+          )}
+        </>
       )}
     </>
   );
@@ -341,7 +435,7 @@ export function Offline() {
       </span>
       <h2>You're offline</h2>
       <p className="sub">
-        Allyfe needs a connection to post jobs, move money and send messages. Your wallet and jobs are safe. Nothing is lost.
+        Allyfe needs a connection to post jobs, move money and send messages. Your payments and jobs are safe. Nothing is lost.
       </p>
       <div className="card offline-list">
         <div>
@@ -370,7 +464,7 @@ export function OfflineBanner() {
 const ROLE_LABEL: Partial<Record<User['role'], string>> = { client: 'Client', vendor: 'Market vendor', rep: 'Allyfe representative', supervisor: 'Allyfe supervisor' };
 
 export function Me() {
-  const { user, state, dispatch, go, forcedOffline, setForcedOffline, env, auth } = useApp();
+  const { user, dispatch, go, forcedOffline, setForcedOffline, env, auth } = useApp();
   const [full, setFull] = useState(false);
   if (!user) return null;
   const verified = user.role === 'client' || user.role === 'rep' || user.role === 'supervisor' || user.role === 'admin' ? null : user.verification.status;
@@ -423,8 +517,8 @@ export function Me() {
         )}
         <button className="card menu-row" onClick={() => go({ name: 'wallet' })}>
           <Icon name="wallet" size={20} />
-          <span className="grow">Wallet</span>
-          <b>{formatNaira(state.wallets[user.id] ?? 0)}</b>
+          <span className="grow">{user.role === 'client' || user.role === 'admin' ? 'Payments' : 'Payouts & bank account'}</span>
+          <Icon name="chev" size={14} />
         </button>
         {verified && (
           <button className="card menu-row" onClick={() => go({ name: 'verify' })}>
@@ -512,7 +606,7 @@ export function Terms() {
         <h4>7. If the artisan doesn’t show up</h4>
         <p>From the scheduled day you can report a no-show. The artisan receives a 1★ rating for that job, which counts in their average. You then choose:</p>
         <ul>
-          <li><b>Refund:</b> everything Allyfe still holds is refunded: small amounts (up to ₦20,000) stay in your wallet for your next job, the rest goes back to the card or account you paid with. <b>Money for materials already delivered is not refunded</b>; the materials stay with you.</li>
+          <li><b>Refund:</b> everything Allyfe still holds goes straight back to the card or account you paid with. <b>Money for materials already delivered is not refunded</b>; the materials stay with you.</li>
           <li><b>Another artisan:</b> new artisans bid. Materials already at your home are taken off the new quotation, and the money still held counts toward it. You pay any extra or get the difference back.</li>
         </ul>
         <h4>8. Cancelling before delivery</h4>

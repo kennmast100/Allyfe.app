@@ -1,4 +1,4 @@
-import type { Allocation, Artisan, Category, City, GeoPoint, Job, SupportTicket, SupportTopic, OfferItem, PurchaseOrder, QuoteLine, Supply, SupplyLine, SupplyOffer, Tier } from './types';
+import type { AppState, Allocation, Artisan, Category, City, GeoPoint, Job, SupportTicket, SupportTopic, OfferItem, PurchaseOrder, QuoteLine, Supply, SupplyLine, SupplyOffer, Tier } from './types';
 
 export type ServiceGroup = 'Home services' | 'Lifestyle essentials';
 export const SERVICE_GROUPS: ServiceGroup[] = ['Home services', 'Lifestyle essentials'];
@@ -54,15 +54,29 @@ export const clientFee = (amount: number, tier: Tier) => (amount > 0 ? Math.roun
 export const clientFeePercent = (tier: Tier) => `${Math.round(CLIENT_FEE_RATES[tier] * 100)}%`;
 
 /**
- * Clients pay for each job exactly when it is due; there are no free top-ups. Small amounts (savings and
- * refunds) may stay in the wallet up to this balance and are used first next time. Anything above it goes
- * straight back to the card or account the client paid with, so no large sums sit in Allyfe wallets.
+ * Allyfe keeps no wallets. Clients pay each job by card or bank transfer when it is due; Allyfe holds it only
+ * for that job and sends it out when the work is confirmed: payouts to the provider's bank account, refunds
+ * back to the card or account the client paid with.
+ *
+ * If the client doesn't respond, payment is released automatically this long after the work is finished
+ * (or the supervisor approves it) or the materials are dispatched, unless they raise a concern or refuse it.
  */
-export const CLIENT_WALLET_MAX = 20_000;
-/** How a payment is split: the wallet balance first, the rest by card or bank transfer (Paystack). */
-export function payBreakdown(due: number, wallet: number) {
-  const fromWallet = Math.max(0, Math.min(wallet, due));
-  return { fromWallet, byCard: Math.max(0, due - fromWallet) };
+export const AUTO_RELEASE_HOURS = 72;
+export const autoReleaseAt = (since: number) => since + AUTO_RELEASE_HOURS * 3600_000;
+
+/**
+ * Allyfe only pays into an account in the person's own name (or, for vendors, the shop's or owner's name).
+ * The bank returns the account name when it is checked; at least two words must match one of the names,
+ * or the whole name when it is a single word. Case, punctuation and word order don't matter.
+ */
+export function accountNameMatches(accountName: string, ...names: string[]) {
+  const words = (x: string) => x.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+  const acct = new Set(words(accountName));
+  return names.some((n) => {
+    const w = words(n);
+    const hits = w.filter((x) => acct.has(x)).length;
+    return w.length > 0 && hits >= Math.min(2, w.length);
+  });
 }
 
 /**
@@ -88,7 +102,7 @@ export const MIN_DESCRIPTION = 60;
 export const MAX_VIDEO_SECONDS = 20;
 
 export const TIER_FEATURES: Record<Tier, string[]> = {
-  Basic: ['Any verified artisan can bid', 'Pay safely through your Allyfe wallet'],
+  Basic: ['Any verified artisan can bid', 'Pay safely: Allyfe holds the money until you confirm'],
   Pro: [`Only top-rated artisans (${PRO_MIN_RATING}★ and above) can bid`, 'Priority with vendors and faster response'],
   Premium: ['Everything in Pro', 'An Allyfe supervisor inspects the work before you release payment'],
 };
@@ -666,9 +680,9 @@ export const SUPPLY_STATUS_LABEL: Record<Supply['status'], string> = {
 /** The topics the help bot offers, each with an instant answer before the person sends a complaint to Allyfe. */
 export const SUPPORT_TOPICS: Record<SupportTopic, { label: string; answer: string }> = {
   payment: {
-    label: 'Payments, wallet or refunds',
+    label: 'Payments, payouts or refunds',
     answer:
-      'Allyfe holds what you pay. Artisans are paid only when you tap Job done, and vendors only for materials you accept. You pay each job exactly by card or bank transfer; there are no top-ups. Refunds go back to the card or account you paid with (small amounts up to ₦20,000 stay in your wallet for your next job). Check Wallet for every payment in and out.',
+      'Allyfe holds what you pay. Artisans are paid only when you tap Job done, and vendors only for materials you accept. You pay each job exactly by card or bank transfer; there are no top-ups. Refunds go back to the card or account you paid with. Artisans and vendors are paid straight to their bank. Check Payments for every payment, payout and refund.',
   },
   job: {
     label: 'A job or the quality of the work',
@@ -702,3 +716,7 @@ export const awaitingAllyfe = (t: Pick<SupportTicket, 'status' | 'userId' | 'mes
 
 /** When Allyfe's admins answer support chats. Shown by the bot when a complaint is sent. */
 export const SUPPORT_HOURS = 'usually within a few hours, 8am to 8pm every day';
+
+/** What has been sent to a person's bank (payouts marked sent). */
+export const paidOut = (s: Pick<AppState, 'payouts'>, uid: string) =>
+  (s.payouts ?? []).filter((x) => x.userId === uid && x.kind === 'payout' && x.status === 'sent').reduce((t, x) => t + x.amount, 0);

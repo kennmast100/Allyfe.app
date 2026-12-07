@@ -302,6 +302,8 @@ input:disabled { background: var(--grey-soft); }
 .txn-ic.hold { background: var(--warn-soft); color: var(--warn-ink); }
 .txn-a { font-weight: 800; font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .txn-a.in { color: var(--good); }
+.txn .right { display: grid; justify-items: end; gap: 4px; }
+.err-t { color: var(--bad); font-weight: 600; }
 
 /* feed */
 .post-hd { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; align-items: center; }

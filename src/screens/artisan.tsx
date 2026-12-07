@@ -17,6 +17,8 @@ import {
   workmanshipOnly,
   rankArtisans,
   serviceName,
+  paidOut,
+  autoReleaseAt,
 } from '../domain/rules';
 import type { Artisan, Job, QuoteLine } from '../domain/types';
 import { useApp } from '../store/store';
@@ -106,7 +108,7 @@ export function ArtisanHome() {
             ['New Jobs', `${open.length} in ${me.city === 'Port Harcourt' ? 'PH' : me.city}`, '#16A34A', 'brief', () => go({ name: 'jobs', tab: 'new' })],
             ['My Bids', `${bids.filter((j) => j.status === 'open').length} waiting`, '#F97316', 'chart', () => go({ name: 'jobs', tab: 'bids' })],
             ['Projects', `${ongoing.length} ongoing`, '#7C6CF0', 'cal', () => go({ name: 'jobs', tab: 'mine' })],
-            ['Earnings', formatNaira(state.wallets[me.id] ?? 0), '#F59E0B', 'wallet', () => go({ name: 'wallet' })],
+            ['Paid out', formatNaira(paidOut(state, me.id)), '#F59E0B', 'wallet', () => go({ name: 'wallet' })],
           ] as const
         ).map(([t, s, c, ic, fn]) => (
           <button key={t} className="tile" onClick={fn}>
@@ -389,7 +391,17 @@ export function ArtisanJob({ job: j }: { job: Job }) {
       focus = (
         <div className="focus warn">
           <h4>Waiting for {j.status === 'supervisor_check' ? 'the supervisor' : `${cf} to tap Job done`}</h4>
-          <p>Your wallet is credited when {cf} confirms:</p>
+          <p>
+            Allyfe sends your pay to your bank when {cf} confirms
+            {j.status === 'awaiting_client' && j.awaitingSince ? (
+              <>
+                , or automatically on <b>{new Date(autoReleaseAt(j.awaitingSince)).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</b> if {cf} doesn't reply
+              </>
+            ) : (
+              ''
+            )}
+            :
+          </p>
           <SplitBox split={completionSplit(j)} job={j} />
           {j.status === 'supervisor_check' && <SimButton onClick={() => dispatch({ type: 'supervisorApprove', jobId: j.id })}>supervisor approves the work</SimButton>}
         </div>
@@ -398,10 +410,10 @@ export function ArtisanJob({ job: j }: { job: Job }) {
     case 'completed':
       focus = (
         <div className="focus good">
-          <h4>Paid to your wallet</h4>
+          <h4>Paid to your bank</h4>
           <p>{j.rating ? `${cf} rated you ★ ${j.rating.stars}.` : `${cf} can now rate you.`}</p>
           <button className="btn secondary" onClick={() => go({ name: 'wallet' })}>
-            Open wallet
+            See payouts
           </button>
         </div>
       );
@@ -414,7 +426,7 @@ export function ArtisanJob({ job: j }: { job: Job }) {
               <h4>{j.misdescribed.decided.outcome === 'artisan' ? 'Visit paid' : 'Visit fee not released'}</h4>
               <p>
                 {j.misdescribed.decided.outcome === 'artisan'
-                  ? `An Allyfe admin released ${formatNaira(j.misdescribed.fee)} (10% of your fee) to your wallet for the visit.`
+                  ? `An Allyfe admin released ${formatNaira(j.misdescribed.fee)} (10% of your fee) to your bank for the visit.`
                   : `An Allyfe admin returned the ${formatNaira(j.misdescribed.fee)} visit fee to the client.`}{' '}
                 Reason: “{j.misdescribed.decided.note}”
               </p>

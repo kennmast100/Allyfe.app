@@ -15,7 +15,7 @@ export function mentorsOf(state: AppState, artisan: Artisan): string[] {
 }
 
 /** The kept artisan profile of a representative or supervisor, without its private details. */
-const publicArtisan = (a: Artisan): Artisan => ({ ...a, phone: '', bank: '', verification: { status: a.verification.status, files: {} }, apprentices: [] });
+const publicArtisan = (a: Artisan): Artisan => ({ ...a, phone: '', bank: '', verification: { status: a.verification.status, files: {} }, apprentices: [], payoutTo: undefined });
 
 const hiddenBid = (b: Bid): Bid => ({ id: b.id, artisanId: '', lines: [], serviceFee: 0, day: '', message: '', status: b.status, at: b.at });
 
@@ -165,7 +165,9 @@ export function viewFor(state: AppState, userId: string | null): AppState {
   }
 
   const users: AppState['users'] = {};
-  for (const u of Object.values(state.users)) {
+  for (const raw of Object.values(state.users)) {
+    // Where someone is paid is private: admins see the confirmed account name (to sort out failed payouts), nobody else sees anything.
+    const u = raw.id === me?.id || !raw.payoutTo ? raw : ({ ...raw, payoutTo: me?.role === 'admin' ? { recipient: '', accountName: raw.payoutTo.accountName } : undefined } as typeof raw);
     if (u.id === me?.id) {
       users[u.id] = u.role === 'artisan' ? { ...u, mentors: mentorsOf(state, u) } : u;
       continue;
@@ -192,6 +194,8 @@ export function viewFor(state: AppState, userId: string | null): AppState {
     favourites: own(state.favourites),
     // Support chats: your own; Allyfe admins see every one.
     tickets: me ? (state.tickets ?? []).filter((t) => me.role === 'admin' || t.userId === me.id) : [],
+    // Payouts and refunds: your own; admins see all, to retry failed ones.
+    payouts: me ? (state.payouts ?? []).filter((p) => me.role === 'admin' || p.userId === me.id) : [],
   };
 }
 

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { DomainError, LOCAL_ONLY_ACTIONS, reduce, type Action, type SignupProfile } from '../domain/actions';
+import { DomainError, LOCAL_ONLY_ACTIONS, reduce, type Action, type SignupProfile, systemTick } from '../domain/actions';
 import { normalizePhone } from '../domain/rules';
 import { seedState, STATE_VERSION } from '../domain/seed';
 import type { AppState, User } from '../domain/types';
@@ -256,7 +256,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const now = Date.now();
         const nonce = Math.random().toString(36).slice(2, 10) + now.toString(36).slice(-4);
         const userId = stateRef.current.sessionUserId;
-        const next = reduce(stateRef.current, a, now, nonce);
+        let next = reduce(stateRef.current, a, now, nonce);
+        // Without a server, this device plays the server's part: simulated payouts and the 3-day releases.
+        if (!server.current) next = systemTick(next, now, { simulatePayouts: true }) ?? next;
         setState(next);
         if (a.type === 'signIn' || a.type === 'signOut' || a.type === 'reset') setStack([{ name: 'home' }]);
         if (success) toast(success);

@@ -1,4 +1,4 @@
-import type { AppState, Apprentice, HistoryEntry, Artisan, Supervisor, BankDetails, Category, City, Client, GeoPoint, ImageRef, SupportTicket, SupportTopic, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
+import type { AppState, Apprentice, HistoryEntry, Artisan, Supervisor, Payout, BankDetails, Category, City, Client, GeoPoint, ImageRef, SupportTicket, SupportTopic, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
 import {
   CITIES,
   MIN_DESCRIPTION,
@@ -34,8 +34,8 @@ import {
   SUPPORT_HOURS,
   SUPPORT_TOPICS,
   validGeo,
-  CLIENT_WALLET_MAX,
-  payBreakdown,
+  autoReleaseAt,
+  accountNameMatches,
   workmanshipOnly,
 } from './rules';
 import { seedState } from './seed';
@@ -120,6 +120,14 @@ export type Action =
   /** Admin only: release the held 10% visit fee to the artisan, or return it to the client. */
   | { type: 'decideMisdescribed'; jobId: string; release: boolean; note: string }
   | { type: 'finishWork'; jobId: string }
+  /** Artisans, vendors, representatives and supervisors: the bank account Allyfe pays them into. */
+  | { type: 'setPayoutAccount'; bank: BankDetails }
+  /** Admin: send a failed payout or refund again (after the person fixed their bank details, say). */
+  | { type: 'retryPayout'; payoutId: string }
+  /** System only (the server): the payment provider reports a payout or refund as sent or failed. */
+  | { type: 'settlePayout'; payoutId: string; ok: boolean; reason?: string }
+  /** System only (the server's timer): release payments the client didn't respond to in time. */
+  | { type: 'autoRelease' }
   /** Testing shortcut: plays the supervisor's approval when no supervisor account is used. */
   | { type: 'supervisorApprove'; jobId: string }
   /** An Allyfe supervisor in the job's city: approve finished Premium work, or send it back with what to fix. */
@@ -160,6 +168,10 @@ export type Action =
 export const LOCAL_ONLY_ACTIONS: Action['type'][] = ['signIn', 'signOut'];
 /** Only the server's sign-up endpoint may create accounts, after checking the phone code. */
 export const AUTH_ONLY_ACTIONS: Action['type'][] = ['registerUser'];
+/** Only the server itself may run these: payout results from the payment provider, and the release timer. */
+export const SYSTEM_ONLY_ACTIONS: Action['type'][] = ['settlePayout', 'autoRelease'];
+/** The id the server acts under for SYSTEM_ONLY_ACTIONS. It is not a user account. */
+export const SYSTEM_USER = 'allyfe-system';
 /** Testing shortcuts the production server refuses. */
 export const DEMO_ONLY_ACTIONS: Action['type'][] = ['reset', 'demoStartDay', 'supervisorApprove', 'approveVerification'];
 
@@ -187,33 +199,60 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
   const txn = (uid: string, label: string, amount: number, kind: TxnKind) => {
     (s.txns[uid] ??= []).unshift({ id: id('x'), label, amount, kind, at: now });
   };
-  const credit = (uid: string, amount: number, label: string) => {
-    if (amount <= 0) return;
-    s.wallets[uid] = (s.wallets[uid] ?? 0) + amount;
-    txn(uid, label, amount, 'in');
-    // Clients keep only a small balance; the rest goes back to the card or account they paid with.
-    const extra = s.users[uid]?.role === 'client' ? s.wallets[uid] - CLIENT_WALLET_MAX : 0;
-    if (extra > 0) {
-      s.wallets[uid] -= extra;
-      txn(uid, 'Sent back to the card or account you paid with', extra, 'out');
-    }
-  };
   /**
-   * A client pays exactly what is due: their (small) wallet balance first, the rest by card or bank transfer.
-   * The whole amount is held by Allyfe for the job.
+   * Money leaving Allyfe for a person. Allyfe keeps no balances: providers are paid straight to their bank
+   * account and clients are refunded to the card or account they paid with, through the payment provider.
+   * Allyfe's own revenue goes to its company account (ALLYFE_ACCOUNT).
    */
+  const credit = (uid: string, amount: number, label: string, jobId?: string) => {
+    if (amount <= 0) return;
+    if (uid === ALLYFE_ACCOUNT) {
+      s.wallets[uid] = (s.wallets[uid] ?? 0) + amount;
+      txn(uid, label, amount, 'in');
+      return;
+    }
+    const u = s.users[uid];
+    const refund = u?.role === 'client';
+    if (refund) txn(uid, `${label} · refunded to the card or account you paid with`, amount, 'in');
+    sendOut(uid, amount, label, refund ? 'refund' : 'payout', jobId);
+  };
+  const sendOut = (uid: string, amount: number, label: string, kind: Payout['kind'], jobId?: string) => {
+    const list = (s.payouts ??= []);
+    const u = s.users[uid];
+    list.unshift({
+      id: id('pay'), ref: `${kind === 'refund' ? 'RF' : 'PY'}-${100001 + list.length}`, kind, userId: uid, amount, label, ...(jobId ? { jobId } : {}),
+      to: kind === 'refund' ? 'the card or account you paid with' : u && 'bank' in u && u.bank ? u.bank : 'your bank account',
+      status: 'processing', attempts: 1, at: now,
+    });
+  };
+  /** Where a provider's money goes, for alerts: "GTBank •••• 4471". */
+  const bankOf = (uid: string) => {
+    const u = s.users[uid];
+    return u && 'bank' in u && u.bank ? u.bank : 'your bank account';
+  };
+  /** A client pays exactly what is due, by card or bank transfer. Allyfe holds it for this job only. */
   const pay = (uid: string, amount: number, label: string) => {
     if (amount <= 0) return;
-    const { fromWallet, byCard } = payBreakdown(amount, s.wallets[uid] ?? 0);
-    s.wallets[uid] = (s.wallets[uid] ?? 0) - fromWallet;
-    const how = fromWallet && byCard ? ` (${formatNaira(fromWallet)} from wallet, ${formatNaira(byCard)} by card or transfer)` : fromWallet ? ' (from wallet)' : '';
-    txn(uid, label + how, amount, 'hold');
+    txn(uid, `${label} (card or bank transfer)`, amount, 'hold');
   };
-  const debit = (uid: string, amount: number, label: string, kind: TxnKind = 'out') => {
-    if (amount <= 0) return;
-    if ((s.wallets[uid] ?? 0) < amount) fail(`Your wallet has only ${formatNaira(s.wallets[uid] ?? 0)}.`);
-    s.wallets[uid] -= amount;
-    txn(uid, label, amount, kind);
+  const system = () => {
+    if (s.sessionUserId !== SYSTEM_USER) fail('Only Allyfe can do that.');
+  };
+  const payout = (payoutId: string) => (s.payouts ?? []).find((x) => x.id === payoutId) || fail('Payout not found.');
+  /**
+   * Checks bank details and returns the masked form for the profile plus where to pay. The account must be in
+   * the person's own name (or the team's, shop's or owner's).
+   * The bank-confirmed account name comes from the payment provider's account lookup (Paystack Resolve Account
+   * Number) on the server before this runs; until that is connected, the name typed at sign-up is used.
+   */
+  const bankCheck = (b: BankDetails, names: (string | undefined)[]) => {
+    if (!b.bankName) fail('Choose your bank.');
+    if (!validAccountNumber(b.accountNumber)) fail('Account numbers are 10 digits.');
+    const accountName = b.accountName.trim().replace(/\s+/g, ' ');
+    if (accountName.length < 3) fail('Enter the name on the bank account.');
+    if (!accountNameMatches(accountName, ...names.filter((x): x is string => !!x)))
+      fail(`The account name “${accountName}” doesn't match your name. Allyfe only pays into an account in your own name${names.length > 1 ? ' (or your team, shop or owner name)' : ''}.`);
+    return { bank: maskBank(b.bankName, b.accountNumber), payoutTo: { recipient: 'RCP_' + id('r'), accountName } };
   };
   const alert = (uid: string, text: string, jobId?: string, ticketId?: string) => {
     (s.alerts[uid] ??= []).unshift({ id: id('al'), text, at: now, read: false, jobId, ...(ticketId ? { ticketId } : {}) });
@@ -283,7 +322,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const leftover = j.escrow - (j.serviceFee ?? 0) - (j.clientFee ?? 0);
       if (leftover > 0) {
         const feeBack = Math.min(j.clientFee ?? 0, clientFee(leftover, j.tier));
-        credit(j.clientId, leftover + feeBack, `Materials savings returned · ${j.title}`);
+        credit(j.clientId, leftover + feeBack, `Materials savings returned · ${j.title}`, j.id);
         j.escrow -= leftover + feeBack;
         j.clientFee = (j.clientFee ?? 0) - feeBack;
         sp.refunded = leftover + feeBack;
@@ -320,9 +359,52 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
   };
   const withdrawVendorOffer = (sp: Supply, vendorId: string) => sp.offers.filter((o) => o.vendorId === vendorId && o.status === 'active').forEach((o) => (o.status = 'withdrawn'));
   const refundEscrow = (j: Job, label: string) => {
-    credit(j.clientId, j.escrow, label);
+    credit(j.clientId, j.escrow, label, j.id);
     j.escrow = 0;
     j.clientFee = 0;
+  };
+
+  /** The client (or the auto-release timer) accepts a delivery: the vendor is paid for what arrived. */
+  const receiveOrder = (j: Job, o: PurchaseOrder, received: Record<string, number>, by: string) => {
+    const sp = supplyOf(j);
+    if (o.status !== 'dispatched') fail('This delivery is not on its way yet.');
+    let paid = o.deliveryFee;
+    const short: string[] = [];
+    for (const l of o.lines) {
+      const max = l.confirmed ?? l.qty;
+      const q = Math.round(received[l.lineId] ?? max);
+      if (!(q >= 0 && q <= max)) fail(`Enter between 0 and ${max} for ${l.name}.`);
+      l.received = q;
+      paid += q * l.unitPrice;
+      sp.lines.find((x) => x.id === l.lineId)!.delivered += q;
+      if (q < max) short.push(`${max - q} ${l.name}`);
+    }
+    if (paid - o.deliveryFee <= 0) fail('Nothing received. If the delivery is wrong, refuse it instead.');
+    o.status = 'received';
+    o.paid = paid;
+    j.escrow -= paid;
+    credit(o.vendorId, paid, `Materials · ${o.ref} · ${j.title}`, j.id);
+    txn(j.clientId, `Materials paid to ${name(o.vendorId)} (${o.ref})`, paid, 'out');
+    const shortNote = short.length ? ` · short: ${short.join(', ')} (returned to sourcing)` : '';
+    log(j, `${by === name(j.clientId) ? 'Client received' : 'Released automatically:'} ${o.ref} · ${formatNaira(paid)} paid to ${name(o.vendorId)}${shortNote}`, by, { client: `You received ${o.ref} · ${formatNaira(paid)} paid to the vendor${shortNote}`, artisan: `Client received ${o.ref}${shortNote}` });
+    alert(o.vendorId, `${name(j.clientId)} received ${o.ref}. ${formatNaira(paid)} is on its way to ${bankOf(o.vendorId)}.${short.length ? ` Short: ${short.join(', ')}.` : ''}`, j.id);
+    if (short.length) alertRep(j, `${o.ref} arrived short (${short.join(', ')}). Those items are back in sourcing for ${sp.ref}.`);
+    syncSupply(j);
+  };
+  /** Job done (by the client, or the auto-release timer): the artisan is paid, Allyfe keeps its fees. */
+  const releaseWork = (j: Job, by: string) => {
+    const split = completionSplit(j);
+    const a = s.users[j.artisanId!] as Artisan;
+    credit(a.id, split.artisan, `Service fee · ${j.title} (after ${split.rate} Allyfe fee)`, j.id);
+    credit(ALLYFE_ACCOUNT, split.platform, `${split.rate} fee · ${j.tier} job ${j.ref}`);
+    if (j.clientFee) credit(ALLYFE_ACCOUNT, j.clientFee, `Client service fee · ${j.tier} job ${j.ref}`);
+    if (a.role === 'artisan') a.jobsDone += 1;
+    txn(j.clientId, `Workmanship released · ${j.title}`, split.serviceFee, 'out');
+    j.escrow = 0;
+    j.clientFee = 0;
+    j.status = 'completed';
+    log(j, by === name(j.clientId) ? 'Job done · artisan paid' : 'Released automatically · artisan paid', by);
+    alert(a.id, `${by === name(j.clientId) ? `${name(j.clientId)} confirmed the work` : `“${j.title}” was released automatically`}. ${formatNaira(split.artisan)} is on its way to ${bankOf(a.id)} (${formatNaira(split.serviceFee)} service fee minus the ${split.rate} Allyfe fee).`, j.id);
   };
 
   switch (action.type) {
@@ -342,12 +424,8 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!CITIES.includes(p.city)) fail('Choose your city.');
       if (!p.area.trim()) fail('Enter your area or estate, e.g. GRA Phase 2.');
       const base = { name, phone: displayPhone(phone), city: p.city, area: `${p.area.trim()}, ${p.city}`, avatar: avatarFor(name, p.photo) };
-      const checkBank = (b: BankDetails) => {
-        if (!b.bankName) fail('Choose your bank.');
-        if (!validAccountNumber(b.accountNumber)) fail('Account numbers are 10 digits.');
-        if (b.accountName.trim().length < 3) fail('Enter the name on the bank account.');
-        return maskBank(b.bankName, b.accountNumber);
-      };
+      const names = p.role === 'vendor' ? [name, p.ownerName] : p.role === 'artisan' ? [name, p.teamName] : [name];
+      const checkBank = (b: BankDetails) => bankCheck(b, names);
       const none = { status: 'none' as const, files: {} };
       let user: User;
       if (p.role === 'client') {
@@ -363,7 +441,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         if (p.kind === 'team' && members.length < 2) fail('A team needs at least 2 members.');
         user = {
           id: 'a-' + id('u'), role: 'artisan', ...base, trade: p.trade, categories: cats, specialisations: specs, rating: 0, ratingCount: 0, jobsDone: 0,
-          years: Math.round(p.years), bio: p.bio.trim(), work: [], bank: checkBank(p.bank), verification: none,
+          years: Math.round(p.years), bio: p.bio.trim(), work: [], ...checkBank(p.bank), verification: none,
           kind: p.kind, teamName: p.kind === 'team' ? p.teamName.trim() : undefined, teamMembers: p.kind === 'team' ? members : [], apprentices: [],
         } satisfies Artisan;
       } else {
@@ -373,7 +451,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         if (p.categories.some(workmanshipOnly)) fail('Cleaning and lifestyle essentials have no materials to supply. Choose the materials you sell.');
         user = {
           id: 'v-' + id('u'), role: 'vendor', ...base, market: p.market.trim(), ownerName: p.ownerName.trim(), categories: p.categories,
-          bank: checkBank(p.bank), verification: none,
+          ...checkBank(p.bank), verification: none,
         } satisfies Vendor;
       }
       s.users[user.id] = user;
@@ -391,9 +469,66 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       break;
     }
     case 'withdraw': {
+      // Only for balances left from before Allyfe stopped keeping wallets: paid out in full.
       const u = me();
-      if (!(action.amount > 0)) fail('Enter an amount.');
-      debit(u.id, action.amount, u.role === 'client' ? 'Sent back to the card or account you paid with' : `Withdrawal to ${u.bank}`);
+      const bal = s.wallets[u.id] ?? 0;
+      if (!(bal > 0)) fail('You have no balance with Allyfe. Payments go straight to your bank.');
+      s.wallets[u.id] = 0;
+      txn(u.id, 'Old Allyfe balance paid out', bal, 'out');
+      sendOut(u.id, bal, 'Old Allyfe balance', u.role === 'client' ? 'refund' : 'payout');
+      break;
+    }
+    case 'setPayoutAccount': {
+      const u = me();
+      if (u.role === 'client' || u.role === 'admin') fail('Clients are refunded to the card or account they paid with.');
+      const names = u.role === 'vendor' ? [u.name, u.ownerName] : u.role === 'artisan' ? [u.name, u.teamName] : [u.name];
+      const { bank, payoutTo } = bankCheck(action.bank, names);
+      u.bank = bank;
+      u.payoutTo = payoutTo;
+      // Payouts that failed for want of a working account go again to the new one.
+      const again = (s.payouts ?? []).filter((x) => x.userId === u.id && x.status === 'failed');
+      again.forEach((x) => Object.assign(x, { status: 'processing', to: bank, attempts: x.attempts + 1, reason: undefined }));
+      alert(u.id, `Payouts now go to ${bank} (${payoutTo.accountName}).${again.length ? ` ${again.length} failed payout${again.length > 1 ? 's are' : ' is'} being sent again.` : ''}`);
+      break;
+    }
+    case 'retryPayout': {
+      meAs('admin');
+      const x = payout(action.payoutId);
+      if (x.status !== 'failed') fail('Only failed payouts can be sent again.');
+      x.status = 'processing';
+      x.attempts += 1;
+      x.reason = undefined;
+      x.to = x.kind === 'refund' ? x.to : bankOf(x.userId);
+      break;
+    }
+    case 'settlePayout': {
+      system();
+      const x = payout(action.payoutId);
+      if (x.status !== 'processing') break;
+      if (action.ok) {
+        x.status = 'sent';
+        x.sentAt = now;
+      } else {
+        x.status = 'failed';
+        x.reason = (action.reason ?? 'The bank did not accept it.').slice(0, 200);
+        alert(x.userId, x.kind === 'refund' ? `Your refund ${x.ref} of ${formatNaira(x.amount)} didn't go through: ${x.reason} Allyfe will contact you.` : `Your payout ${x.ref} of ${formatNaira(x.amount)} didn't go through: ${x.reason} Check your bank account in Payments.`, x.jobId);
+        admins().forEach((ad) => alert(ad.id, `${x.kind === 'refund' ? 'Refund' : 'Payout'} ${x.ref} to ${name(x.userId)} (${formatNaira(x.amount)}) failed: ${x.reason}`, x.jobId));
+      }
+      break;
+    }
+    case 'autoRelease': {
+      system();
+      for (const j of s.jobs) {
+        for (const o of j.supply?.orders ?? [])
+          if (o.status === 'dispatched' && o.dispatchedAt && now >= autoReleaseAt(o.dispatchedAt)) {
+            receiveOrder(j, o, {}, 'Allyfe (no reply in 3 days)');
+            alert(j.clientId, `You didn't confirm or refuse ${o.ref} within 3 days, so Allyfe paid the vendor for everything delivered. If something is wrong, contact Allyfe help.`, j.id);
+          }
+        if (j.status === 'awaiting_client' && j.awaitingSince && now >= autoReleaseAt(j.awaitingSince)) {
+          releaseWork(j, 'Allyfe (no reply in 3 days)');
+          alert(j.clientId, `You didn't tap Job done or raise a concern on “${j.title}” within 3 days, so Allyfe paid ${name(j.artisanId!)}. If something is wrong, contact Allyfe help.`, j.id);
+        }
+      }
       break;
     }
 
@@ -471,7 +606,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (b.day < today) fail('The day in this bid has passed. Ask for a new bid.');
       const charge = bidCharge(j, b);
       if (charge.due > 0) pay(c.id, charge.due, `Paid into Allyfe · ${j.title}`);
-      if (charge.due < 0) credit(c.id, -charge.due, `Difference returned · ${j.title}`);
+      if (charge.due < 0) credit(c.id, -charge.due, `Difference returned · ${j.title}`, j.id);
       j.escrow += charge.due;
       if (charge.fee) j.clientFee = (j.clientFee ?? 0) + charge.fee;
       j.serviceFee = b.serviceFee;
@@ -730,41 +865,19 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (o.status !== 'confirmed') fail('The vendor has to confirm the stock before it can be picked up.');
       if (!action.waybill.trim()) fail('Add the delivery details (rider, vehicle, phone, time) so the client knows what to expect.');
       o.status = 'dispatched';
+      o.dispatchedAt = now;
       o.waybill = action.waybill.trim();
       log(j, `${o.ref} picked up from ${name(o.vendorId)} · ${o.waybill}`, r.name, { client: `${o.ref} on the way · ${o.waybill}`, artisan: `${o.ref} on the way to the client` });
       syncSupply(j);
       alert(o.vendorId, `Allyfe is collecting ${o.ref}: ${o.waybill}. Hand over the reserved stock.`, j.id);
-      alert(j.clientId, `Your materials for “${j.title}” are on the way (${o.ref}): ${o.waybill}. Check each item when it arrives.`, j.id);
+      alert(j.clientId, `Your materials for “${j.title}” are on the way (${o.ref}): ${o.waybill}. Check each item when it arrives, then confirm or refuse it. If you don't respond within 3 days, Allyfe pays the vendor automatically.`, j.id);
       break;
     }
     case 'receivePO': {
       const j = job(action.jobId);
       const c = ownClient(j);
-      const sp = supplyOf(j);
       const o = po(j, action.poId);
-      if (o.status !== 'dispatched') fail('This delivery is not on its way yet.');
-      let paid = o.deliveryFee;
-      const short: string[] = [];
-      for (const l of o.lines) {
-        const max = l.confirmed ?? l.qty;
-        const q = Math.round(action.received[l.lineId] ?? max);
-        if (!(q >= 0 && q <= max)) fail(`Enter between 0 and ${max} for ${l.name}.`);
-        l.received = q;
-        paid += q * l.unitPrice;
-        sp.lines.find((x) => x.id === l.lineId)!.delivered += q;
-        if (q < max) short.push(`${max - q} ${l.name}`);
-      }
-      if (paid - o.deliveryFee <= 0) fail('Nothing received. If the delivery is wrong, refuse it instead.');
-      o.status = 'received';
-      o.paid = paid;
-      j.escrow -= paid;
-      credit(o.vendorId, paid, `Materials · ${o.ref} · ${j.title}`);
-      txn(c.id, `Materials paid to ${name(o.vendorId)} (${o.ref})`, paid, 'out');
-      const shortNote = short.length ? ` · short: ${short.join(', ')} (returned to sourcing)` : '';
-      log(j, `Client received ${o.ref} · ${formatNaira(paid)} paid to ${name(o.vendorId)}${shortNote}`, c.name, { client: `You received ${o.ref} · ${formatNaira(paid)} paid to the vendor${shortNote}`, artisan: `Client received ${o.ref}${shortNote}` });
-      alert(o.vendorId, `${c.name} received ${o.ref}. ${formatNaira(paid)} is in your wallet.${short.length ? ` Short: ${short.join(', ')}.` : ''}`, j.id);
-      if (short.length) alertRep(j, `${o.ref} arrived short (${short.join(', ')}). Those items are back in sourcing for ${sp.ref}.`);
-      syncSupply(j);
+      receiveOrder(j, o, action.received, c.name);
       break;
     }
     case 'refusePO': {
@@ -864,7 +977,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const split = misdescribedSplit(j.serviceFee!);
       // The 10% visit fee stays with Allyfe until an admin checks the claim; everything else goes back now.
       j.clientFee = 0;
-      credit(j.clientId, j.escrow - split.artisan, `Refund · ${j.title}`);
+      credit(j.clientId, j.escrow - split.artisan, `Refund · ${j.title}`, j.id);
       j.escrow = split.artisan;
       j.misdescribed = { fee: split.artisan, at: now };
       j.status = 'not_as_described';
@@ -882,9 +995,9 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!note) fail('Write a short reason; both sides see it.');
       const a = name(j.artisanId!);
       if (action.release) {
-        credit(j.artisanId!, m.fee, `Visit fee (10% of service fee) · ${j.title}`);
+        credit(j.artisanId!, m.fee, `Visit fee (10% of service fee) · ${j.title}`, j.id);
         txn(j.clientId, `10% of service fee to ${a} for the visit`, m.fee, 'out');
-      } else credit(j.clientId, m.fee, `Visit fee returned · ${j.title}`);
+      } else credit(j.clientId, m.fee, `Visit fee returned · ${j.title}`, j.id);
       j.escrow -= m.fee;
       m.decided = { outcome: action.release ? 'artisan' : 'client', note, by: ad.name, at: now };
       if (j.status === 'disputed') j.status = 'not_as_described';
@@ -898,8 +1011,9 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const a = assignedArtisan(j);
       expect(j, 'in_progress');
       j.status = j.tier === 'Premium' ? 'supervisor_check' : 'awaiting_client';
+      if (j.status === 'awaiting_client') j.awaitingSince = now;
       log(j, j.tier === 'Premium' ? 'Work finished · supervisor inspecting' : 'Work finished', a.name);
-      alert(j.clientId, `${a.name} has finished “${j.title}”. ${j.tier === 'Premium' ? 'Your Allyfe supervisor is inspecting it.' : 'Check the work and tap Job done to pay them.'}`, j.id);
+      alert(j.clientId, `${a.name} has finished “${j.title}”. ${j.tier === 'Premium' ? 'Your Allyfe supervisor is inspecting it.' : 'Check the work and tap Job done to pay them. If you don\'t respond within 3 days, Allyfe pays them automatically.'}`, j.id);
       if (j.tier === 'Premium')
         Object.values(s.users)
           .filter((u) => u.role === 'supervisor' && u.city === j.city)
@@ -918,8 +1032,9 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const a = name(j.artisanId!);
       if (action.approve) {
         j.status = 'awaiting_client';
+        j.awaitingSince = now;
         log(j, `Supervisor approved the work${note ? `: ${note}` : ''}`, `${sv.name} (Allyfe supervisor)`);
-        alert(j.clientId, `${sv.name}, your Allyfe supervisor, approved the work on “${j.title}”. Tap Job done to pay ${a}.`, j.id);
+        alert(j.clientId, `${sv.name}, your Allyfe supervisor, approved the work on “${j.title}”. Tap Job done to pay ${a}. If you don't respond within 3 days, Allyfe pays them automatically.`, j.id);
         alert(j.artisanId!, `${sv.name} (Allyfe supervisor) approved your work on “${j.title}”. The client can now pay you.`, j.id);
       } else {
         j.status = 'in_progress';
@@ -965,6 +1080,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const j = job(action.jobId);
       expect(j, 'supervisor_check');
       j.status = 'awaiting_client';
+      j.awaitingSince = now;
       log(j, 'Supervisor approved the work', 'Allyfe supervisor');
       alert(j.clientId, `Your Allyfe supervisor approved the work on “${j.title}”. Tap Job done to pay the artisan.`, j.id);
       break;
@@ -991,18 +1107,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const j = job(action.jobId);
       const c = ownClient(j);
       expect(j, 'awaiting_client');
-      const split = completionSplit(j);
-      const a = s.users[j.artisanId!] as Artisan;
-      credit(a.id, split.artisan, `Service fee · ${j.title} (after ${split.rate} Allyfe fee)`);
-      credit(ALLYFE_ACCOUNT, split.platform, `${split.rate} fee · ${j.tier} job ${j.ref}`);
-      if (j.clientFee) credit(ALLYFE_ACCOUNT, j.clientFee, `Client service fee · ${j.tier} job ${j.ref}`);
-      a.jobsDone += 1;
-      txn(c.id, `Workmanship released · ${j.title}`, split.serviceFee, 'out');
-      j.escrow = 0;
-      j.clientFee = 0;
-      j.status = 'completed';
-      log(j, 'Job done · artisan paid', c.name);
-      alert(a.id, `${c.name} confirmed the work. ${formatNaira(split.artisan)} is in your wallet (${formatNaira(split.serviceFee)} service fee minus the ${split.rate} Allyfe fee).`, j.id);
+      releaseWork(j, c.name);
       break;
     }
     case 'rateJob': {
@@ -1276,3 +1381,29 @@ export const VERIFICATION_ITEMS: Record<'artisan' | 'vendor', { key: string; tit
     { key: 'w1', title: 'Photo of your stock', hint: 'Materials you sell' },
   ],
 };
+
+/**
+ * Work the server does on its own, outside anyone's request: release payments whose 3-day window has passed,
+ * and (until Paystack is connected) complete payouts and refunds the way the payment provider would.
+ * Returns the new state, or null when nothing was due.
+ *
+ * With Paystack: payouts are created as Transfers (recipient = the person's `payoutTo.recipient`) and refunds
+ * through the Refunds API; Paystack's transfer.success / transfer.failed / refund.processed webhooks then
+ * become `settlePayout` actions, and `simulatePayouts` is turned off.
+ */
+export function systemTick(state: AppState, now: number, opts: { simulatePayouts: boolean }): AppState | null {
+  let s = state;
+  let n = 0;
+  const run = (a: Action) => {
+    s = reduce({ ...s, sessionUserId: SYSTEM_USER }, a, now, 'sys' + now.toString(36) + (n++).toString(36));
+  };
+  const due = (since?: number) => !!since && now >= autoReleaseAt(since);
+  if (s.jobs.some((j) => (j.status === 'awaiting_client' && due(j.awaitingSince)) || j.supply?.orders.some((o) => o.status === 'dispatched' && due(o.dispatchedAt)))) run({ type: 'autoRelease' });
+  if (opts.simulatePayouts)
+    for (const p of (s.payouts ?? []).filter((x) => x.status === 'processing')) {
+      const ok = p.kind === 'refund' || !!s.users[p.userId]?.payoutTo;
+      run({ type: 'settlePayout', payoutId: p.id, ok, ...(ok ? {} : { reason: 'No confirmed bank account. Add your bank account in Payments.' }) });
+    }
+  if (!n) return null;
+  return { ...s, sessionUserId: state.sessionUserId };
+}

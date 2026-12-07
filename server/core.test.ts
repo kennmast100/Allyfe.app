@@ -57,6 +57,15 @@ describe('server core', () => {
     expect((await core.apply({ userId: 'c-kenneth', action: { type: 'withdraw', amount: 5 }, now: Date.now(), nonce: '../x' })).ok).toBe(false);
   });
 
+  it('refuses payout settlement and auto-release when a phone sends them', async () => {
+    const core = await createCore(memoryStorage());
+    const a = await core.apply({ userId: 'allyfe-admin', action: { type: 'autoRelease' }, now: Date.now(), nonce: 'n8aaaaaa' });
+    expect(a.ok).toBe(false);
+    if (!a.ok) expect(a.status).toBe(403);
+    const b = await core.apply({ userId: 'a-chidi', action: { type: 'settlePayout', payoutId: 'x', ok: true }, now: Date.now(), nonce: 'n9aaaaaa' });
+    expect(b.ok).toBe(false);
+  });
+
   it('can block testing shortcuts such as reset (production)', async () => {
     const core = await createCore(memoryStorage(), { allowDemoActions: false });
     const r = await core.apply({ userId: 'c-kenneth', action: { type: 'reset' }, now: Date.now(), nonce: 'n7aaaaaa' });

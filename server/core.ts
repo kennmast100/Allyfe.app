@@ -1,4 +1,4 @@
-import { AUTH_ONLY_ACTIONS, DEMO_ONLY_ACTIONS, DomainError, LOCAL_ONLY_ACTIONS, reduce, type Action, type SignupProfile } from '../src/domain/actions';
+import { AUTH_ONLY_ACTIONS, DEMO_ONLY_ACTIONS, DomainError, LOCAL_ONLY_ACTIONS, SYSTEM_ONLY_ACTIONS, reduce, systemTick, type Action, type SignupProfile } from '../src/domain/actions';
 import { seedState } from '../src/domain/seed';
 import type { AppState } from '../src/domain/types';
 
@@ -14,7 +14,7 @@ export type ActionResult = { ok: true; rev: number; state: AppState } | { ok: fa
 const NONCE = /^[a-z0-9]{6,32}$/;
 
 /** Holds the one shared copy of the app state and applies actions to it one at a time. */
-export async function createCore(storage: Storage, opts: { allowDemoActions?: boolean } = {}) {
+export async function createCore(storage: Storage, opts: { allowDemoActions?: boolean; simulatePayouts?: boolean } = {}) {
   const loaded = await storage.load();
   let state: AppState = loaded?.state ?? seedState();
   let rev = loaded?.rev ?? 1;
@@ -29,6 +29,7 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
       if (!req || typeof req !== 'object' || !req.action || typeof req.action.type !== 'string') return fail(400, 'Bad request.');
       if (LOCAL_ONLY_ACTIONS.includes(req.action.type)) return fail(400, 'That action stays on the device.');
       if (AUTH_ONLY_ACTIONS.includes(req.action.type)) return fail(400, 'Use the sign-up screen to create an account.');
+      if (SYSTEM_ONLY_ACTIONS.includes(req.action.type)) return fail(403, 'Only Allyfe can do that.');
       if (typeof req.nonce !== 'string' || !NONCE.test(req.nonce)) return fail(400, 'Bad request.');
       const isReset = req.action.type === 'reset';
       if (opts.allowDemoActions === false && DEMO_ONLY_ACTIONS.includes(req.action.type)) return fail(403, 'Testing shortcuts are turned off here.');
@@ -38,7 +39,8 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
       try {
         const next = reduce({ ...state, sessionUserId: isReset ? null : req.userId }, req.action, now, req.nonce);
         next.sessionUserId = null;
-        state = next;
+        // Payouts the action created, and anything else now due, are handled straight away.
+        state = systemTick(next, now, { simulatePayouts: opts.simulatePayouts ?? true }) ?? next;
         rev += 1;
         await storage.save(state, rev);
         return { ok: true, rev, state };
@@ -75,7 +77,27 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
     return p;
   }
 
-  return { snapshot, apply, register };
+  /** Runs the server's own work (auto-release deadlines, payout results). Call on a timer. */
+  function tick(now = Date.now()): Promise<boolean> {
+    const run = async () => {
+      try {
+        const next = systemTick(state, now, { simulatePayouts: opts.simulatePayouts ?? true });
+        if (!next) return false;
+        state = next;
+        rev += 1;
+        await storage.save(state, rev);
+        return true;
+      } catch (e) {
+        console.error('system tick failed', e);
+        return false;
+      }
+    };
+    const p = queue.then(run, run);
+    queue = p;
+    return p;
+  }
+
+  return { snapshot, apply, register, tick };
 }
 
 export function memoryStorage(): Storage {

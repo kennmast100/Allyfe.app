@@ -136,7 +136,7 @@ export function BottomNav() {
             { label: 'Jobs', icon: 'jobs', route: { name: 'jobs' } },
             { label: 'Post Work', icon: 'fab', route: { name: 'composer' } },
             { label: 'Feed', icon: 'feed', route: { name: 'feed' } },
-            { label: 'Wallet', icon: 'wallet', route: { name: 'wallet' } },
+            { label: 'Payouts', icon: 'wallet', route: { name: 'wallet' } },
           ]
         : user.role === 'admin'
           ? [
@@ -149,7 +149,7 @@ export function BottomNav() {
           ? [
               { label: 'Inspections', icon: 'shield', route: { name: 'home' }, badge: state.jobs.filter((j) => j.status === 'supervisor_check' && j.tier === 'Premium' && j.city === user.city).length },
               { label: 'Feed', icon: 'feed', route: { name: 'feed' } },
-              { label: 'Wallet', icon: 'wallet', route: { name: 'wallet' } },
+              { label: 'Payouts', icon: 'wallet', route: { name: 'wallet' } },
             ]
           : user.role === 'rep'
           ? [
@@ -163,7 +163,7 @@ export function BottomNav() {
               { label: 'Supply', icon: 'requests', route: { name: 'orders' }, badge: ((q) => q.requests.length + q.toConfirm.length + q.toSend.length + q.toCollect.length)(vendorQueue(state, user.id)) },
               { label: 'Post Stock', icon: 'fab', route: { name: 'composer' } },
               { label: 'Feed', icon: 'feed', route: { name: 'feed' } },
-              { label: 'Wallet', icon: 'wallet', route: { name: 'wallet' } },
+              { label: 'Payouts', icon: 'wallet', route: { name: 'wallet' } },
             ];
   return (
     <nav className="nav" aria-label="Main" style={{ gridTemplateColumns: `repeat(${items.length}, 1fr)` }}>

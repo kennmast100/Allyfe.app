@@ -567,7 +567,7 @@ function SignUp({ onBack, onSignin }: { onBack: () => void; onSignin: () => void
       {role && role !== 'client' && ticket && detailStep === 2 && (
         <>
           <h2>How you get paid</h2>
-          <p className="sub">{role === 'artisan' ? 'Your service fees' : 'Payments for materials'} land in your Allyfe wallet. You withdraw to this account.</p>
+          <p className="sub">{role === 'artisan' ? 'Your service fees' : 'Payments for materials'} are sent straight to this account when the client confirms. Allyfe does not keep a wallet for you.</p>
           <label className="f" htmlFor="bank">
             Bank
           </label>
@@ -585,7 +585,7 @@ function SignUp({ onBack, onSignin }: { onBack: () => void; onSignin: () => void
             Account name
           </label>
           <input id="acctname" type="text" placeholder="As it appears at the bank" value={d.bank.accountName} onChange={(e) => set({ bank: { ...d.bank, accountName: e.target.value } })} />
-          <p className="small mt8">Only the bank name and the last 4 digits are shown on your profile.</p>
+          <p className="small mt8">The account must be in your own name{role === 'vendor' ? ' or your shop’s registered name' : role === 'artisan' ? ' or your team’s name' : ''}: Allyfe checks the name with your bank before paying. Only the bank name and the last 4 digits are shown on your profile.</p>
           <Notice tone="info" icon="i">
             <b>Next: verification.</b> {role === 'artisan' ? 'Upload your ID, a selfie and 3 photos of past work. You can bid once Allyfe approves them.' : 'Upload your CAC or market certificate, shop photo, ID and a stock photo. You receive requests once Allyfe approves them.'}
           </Notice>

@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { Avatar, Icon } from '../components/art';
 import { BackBar, Empty, MapLink, Notice, TopBar, dayLabel, timeAgo } from '../components/ui';
 import { vendorServes } from '../domain/actions';
-import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, clientFeePercent, combineOffers, compareOffers, formatNaira, fullAddress, planDue, poTotal, serviceName, supplyFunds, supplyNeed } from '../domain/rules';
+import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, clientFeePercent, combineOffers, compareOffers, formatNaira, fullAddress, planDue, poTotal, serviceName, supplyFunds, supplyNeed, paidOut, autoReleaseAt } from '../domain/rules';
 import type { SupplyOption } from '../domain/rules';
 import { repQueue, vendorQueue, vendorRecord } from '../domain/view';
 import type { Job, PurchaseOrder, Rep, Supply, SupplyOffer, Vendor } from '../domain/types';
@@ -266,14 +266,21 @@ function ReceiveOrder({ job, order }: { job: Job; order: PurchaseOrder }) {
   const together = (job.supply?.orders ?? []).filter((x) => x.id !== order.id && x.at === order.at && x.status === 'dispatched');
   if (mode === 'idle')
     return (
-      <div className="row mt10">
-        <button className="btn primary" onClick={() => setMode('receive')}>
-          I've received it
-        </button>
-        <button className="btn concern" onClick={() => setMode('refuse')}>
-          Refuse
-        </button>
-      </div>
+      <>
+        {order.dispatchedAt && (
+          <p className="small mt8">
+            Check the goods when they arrive. If you don't confirm or refuse by <b>{new Date(autoReleaseAt(order.dispatchedAt)).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</b>, Allyfe takes them as received and pays the vendor.
+          </p>
+        )}
+        <div className="row mt10">
+          <button className="btn primary" onClick={() => setMode('receive')}>
+            I've received it
+          </button>
+          <button className="btn concern" onClick={() => setMode('refuse')}>
+            Refuse
+          </button>
+        </div>
+      </>
     );
   if (mode === 'receive')
     return (
@@ -334,7 +341,6 @@ function ReceiveOrder({ job, order }: { job: Job; order: PurchaseOrder }) {
 /* ---------------- client & artisan: the supply panel on the job page ---------------- */
 export function SupplyPanel({ job, viewer }: { job: Job; viewer: 'client' | 'artisan' }) {
   const { state, dispatch } = useApp();
-  // (state.wallets only holds the signed-in user's own wallet.)
   const [reject, setReject] = useState(false);
   const [note, setNote] = useState('');
   const sp = job.supply;
@@ -346,7 +352,6 @@ export function SupplyPanel({ job, viewer }: { job: Job; viewer: 'client' | 'art
   const waitingArtisan = !!p && p.needsArtisan && !p.artisanOkAt;
   const artisanName = job.artisanId ? first(state.users[job.artisanId]?.name ?? 'the artisan') : 'the artisan';
   const live = sp.orders.filter((o) => o.status !== 'cancelled');
-  const wallet = state.wallets[job.clientId] ?? 0;
   return (
     <div className="supply mt12">
       <div className="supply-hd">
@@ -419,7 +424,7 @@ export function SupplyPanel({ job, viewer }: { job: Job; viewer: 'client' | 'art
                 )}{' '}
                 Allyfe holds the money and pays each vendor only when you confirm their delivery.
               </p>
-              {p.due > 0 && <PayHow due={p.due} wallet={wallet} />}
+              {p.due > 0 && <PayHow due={p.due} />}
               {(
                 <button
                   className="btn primary"
@@ -553,7 +558,7 @@ export function VendorHome() {
             ['Requests', `${q.requests.length} to offer`, '#F97316', 'requests', 'new'],
             ['To confirm', `${q.toConfirm.length} orders`, '#DC2626', 'check', 'mine'],
             ['For pickup', `${q.toSend.length} orders`, '#7C6CF0', 'jobs', 'mine'],
-            ['Earnings', formatNaira(state.wallets[v.id] ?? 0), '#F59E0B', 'wallet', ''],
+            ['Paid out', formatNaira(paidOut(state, v.id)), '#F59E0B', 'wallet', ''],
           ] as const
         ).map(([t, s, c, ic, tab]) => (
           <button key={t} className="tile" onClick={() => (tab ? go({ name: 'orders', tab }) : go({ name: 'wallet' }))}>
@@ -960,7 +965,7 @@ function VendorOrderActions({ job, order }: { job: Job; order: PurchaseOrder }) 
         </button>
       </div>
     );
-  if (order.status === 'dispatched') return <p className="small mt8">Picked up by Allyfe. You're paid for what the client accepts on delivery.</p>;
+  if (order.status === 'dispatched') return <p className="small mt8">Picked up by Allyfe. You're paid to your bank for what the client accepts on delivery (or automatically 3 days after pickup if the client doesn't reply).</p>;
   return null;
 }
 
