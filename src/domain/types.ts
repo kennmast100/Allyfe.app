@@ -53,7 +53,8 @@ export type BaseUser = {
    * `recipient_code`), created at sign-up after the bank confirmed the account name. Never sent to anyone else.
    * People without one can't be paid until an admin sorts out their bank details.
    */
-  payoutTo?: { recipient: string; accountName: string };
+  /** Where payouts go. `provider: 'paystack'` means the bank confirmed the account and Paystack holds a real transfer recipient. */
+  payoutTo?: { recipient: string; accountName: string; provider?: 'paystack' };
 };
 export type Client = BaseUser & { role: 'client'; bank: string };
 
@@ -85,7 +86,13 @@ export type Artisan = BaseUser & {
 export type Vendor = BaseUser & { role: 'vendor'; bank: string; verification: Verification; market: string; ownerName: string; categories: Category[] };
 
 /** Bank details collected at sign-up. Only the masked form is kept on the profile. */
-export type BankDetails = { bankName: string; accountNumber: string; accountName: string };
+export type BankDetails = {
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  /** Set only by the server, from the bank's own records (Paystack account lookup). Anything a phone sends here is removed. */
+  verified?: { accountName: string; recipient?: string };
+};
 /**
  * Allyfe market representative: the only link between clients and vendors. Rated by clients after each job.
  * Representatives sign up as artisans; an admin then switches the account. `formerArtisan` keeps the artisan
@@ -329,6 +336,29 @@ export type Payout = {
   reason?: string;
   at: number;
   sentAt?: number;
+  /** The provider's reference for this attempt (Paystack transfer or refund), once it has been sent to them. */
+  providerRef?: string;
+};
+
+/**
+ * A payment a client made through Paystack. The action it pays for (accepting a quotation, approving materials)
+ * is applied only once Paystack confirms the exact amount was paid.
+ */
+export type Charge = {
+  ref: string;
+  userId: string;
+  jobId?: string;
+  /** Naira. */
+  amount: number;
+  /** The paying action, kept until the payment is confirmed. */
+  action: { type: string; [k: string]: unknown };
+  nonce: string;
+  status: 'pending' | 'paid' | 'refunded';
+  at: number;
+  paidAt?: number;
+  /** Naira refunded so far (full refund when the action could no longer be applied, or refunds later). */
+  refunded?: number;
+  note?: string;
 };
 export type Txn = { id: string; label: string; amount: number; kind: TxnKind; at: number };
 
@@ -370,5 +400,7 @@ export type AppState = {
   tickets?: SupportTicket[];
   /** Every payout and refund, newest first. Optional so older saved data still loads. */
   payouts?: Payout[];
+  /** Card and bank-transfer payments taken through Paystack. Server and admins only. */
+  charges?: Charge[];
   seq: number;
 };

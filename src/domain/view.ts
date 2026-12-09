@@ -196,6 +196,8 @@ export function viewFor(state: AppState, userId: string | null): AppState {
     tickets: me ? (state.tickets ?? []).filter((t) => me.role === 'admin' || t.userId === me.id) : [],
     // Payouts and refunds: your own; admins see all, to retry failed ones.
     payouts: me ? (state.payouts ?? []).filter((p) => me.role === 'admin' || p.userId === me.id) : [],
+    // Payments as Paystack records them (with the action each pays for) stay on the server; admins see them for support.
+    charges: me?.role === 'admin' ? state.charges ?? [] : undefined,
   };
 }
 

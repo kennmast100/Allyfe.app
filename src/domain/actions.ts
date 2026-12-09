@@ -170,6 +170,15 @@ export const LOCAL_ONLY_ACTIONS: Action['type'][] = ['signIn', 'signOut'];
 export const AUTH_ONLY_ACTIONS: Action['type'][] = ['registerUser'];
 /** Only the server itself may run these: payout results from the payment provider, and the release timer. */
 export const SYSTEM_ONLY_ACTIONS: Action['type'][] = ['settlePayout', 'autoRelease'];
+/** Actions that take a client's money. With Paystack connected, the server applies them only after the payment is confirmed. */
+export const PAYING_ACTIONS: Action['type'][] = ['acceptBid', 'clientReviewSupply'];
+/** What an action would charge this person (Naira), or 0. Throws the action's own error if it would be refused. */
+export function chargeFor(state: AppState, userId: string, action: Action, now: number, nonce: string): number {
+  if (!PAYING_ACTIONS.includes(action.type)) return 0;
+  const before = (state.txns[userId] ?? []).length;
+  const next = reduce({ ...state, sessionUserId: userId }, action, now, nonce);
+  return (next.txns[userId] ?? []).slice(0, Math.max(0, (next.txns[userId] ?? []).length - before)).filter((t) => t.kind === 'hold').reduce((t, x) => t + x.amount, 0);
+}
 /** The id the server acts under for SYSTEM_ONLY_ACTIONS. It is not a user account. */
 export const SYSTEM_USER = 'allyfe-system';
 /** Testing shortcuts the production server refuses. */
@@ -242,17 +251,23 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
   /**
    * Checks bank details and returns the masked form for the profile plus where to pay. The account must be in
    * the person's own name (or the team's, shop's or owner's).
-   * The bank-confirmed account name comes from the payment provider's account lookup (Paystack Resolve Account
-   * Number) on the server before this runs; until that is connected, the name typed at sign-up is used.
+   * When Paystack is connected, the server looks the account up with the bank first and puts the bank's own
+   * account name in `verified`; otherwise (staging, or this device alone) the name typed in is used.
    */
   const bankCheck = (b: BankDetails, names: (string | undefined)[]) => {
     if (!b.bankName) fail('Choose your bank.');
     if (!validAccountNumber(b.accountNumber)) fail('Account numbers are 10 digits.');
-    const accountName = b.accountName.trim().replace(/\s+/g, ' ');
-    if (accountName.length < 3) fail('Enter the name on the bank account.');
+    const typed = b.accountName.trim().replace(/\s+/g, ' ');
+    if (!b.verified && typed.length < 3) fail('Enter the name on the bank account.');
+    const accountName = b.verified ? b.verified.accountName.trim().replace(/\s+/g, ' ') : typed;
     if (!accountNameMatches(accountName, ...names.filter((x): x is string => !!x)))
-      fail(`The account name “${accountName}” doesn't match your name. Allyfe only pays into an account in your own name${names.length > 1 ? ' (or your team, shop or owner name)' : ''}.`);
-    return { bank: maskBank(b.bankName, b.accountNumber), payoutTo: { recipient: 'RCP_' + id('r'), accountName } };
+      fail(
+        b.verified
+          ? `The bank says this account belongs to “${accountName}”, which doesn't match your name. Allyfe only pays into an account in your own name${names.length > 1 ? ' (or your team, shop or owner name)' : ''}.`
+          : `The account name “${accountName}” doesn't match your name. Allyfe only pays into an account in your own name${names.length > 1 ? ' (or your team, shop or owner name)' : ''}.`,
+      );
+    const recipient = b.verified?.recipient;
+    return { bank: maskBank(b.bankName, b.accountNumber), payoutTo: recipient ? { recipient, accountName, provider: 'paystack' as const } : { recipient: 'RCP_' + id('r'), accountName } };
   };
   const alert = (uid: string, text: string, jobId?: string, ticketId?: string) => {
     (s.alerts[uid] ??= []).unshift({ id: id('al'), text, at: now, read: false, jobId, ...(ticketId ? { ticketId } : {}) });
@@ -487,7 +502,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       u.payoutTo = payoutTo;
       // Payouts that failed for want of a working account go again to the new one.
       const again = (s.payouts ?? []).filter((x) => x.userId === u.id && x.status === 'failed');
-      again.forEach((x) => Object.assign(x, { status: 'processing', to: bank, attempts: x.attempts + 1, reason: undefined }));
+      again.forEach((x) => Object.assign(x, { status: 'processing', to: bank, attempts: x.attempts + 1, reason: undefined, providerRef: undefined }));
       alert(u.id, `Payouts now go to ${bank} (${payoutTo.accountName}).${again.length ? ` ${again.length} failed payout${again.length > 1 ? 's are' : ' is'} being sent again.` : ''}`);
       break;
     }
@@ -498,6 +513,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       x.status = 'processing';
       x.attempts += 1;
       x.reason = undefined;
+      x.providerRef = undefined;
       x.to = x.kind === 'refund' ? x.to : bankOf(x.userId);
       break;
     }

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { DomainError, LOCAL_ONLY_ACTIONS, reduce, type Action, type SignupProfile, systemTick } from '../domain/actions';
+import { DomainError, LOCAL_ONLY_ACTIONS, PAYING_ACTIONS, reduce, type Action, type SignupProfile, systemTick } from '../domain/actions';
 import { normalizePhone } from '../domain/rules';
 import { seedState, STATE_VERSION } from '../domain/seed';
 import type { AppState, User } from '../domain/types';
@@ -110,6 +110,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const stateRef = useRef(state);
   const [env, setEnv] = useState('local');
   const server = useRef<{ rev: number; pending: number } | null>(null);
+  /** 'simulated', or 'paystack-test' / 'paystack-live' when paying goes through Paystack's checkout. */
+  const payments = useRef('simulated');
   const token = useRef<string | null>(readToken());
   /** Codes for local runs with no server (shown on screen, never sent). */
   const localCodes = useRef(new Map<string, string>());
@@ -184,8 +186,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           headers: { 'content-type': 'application/json', ...(token.current ? { authorization: `Bearer ${token.current}` } : {}) },
           body: JSON.stringify(body),
         });
-        const res = (await r.json()) as { rev: number; state: AppState; error?: string; signedOut?: boolean };
+        const res = (await r.json()) as { rev: number; state: AppState; error?: string; signedOut?: boolean; pay?: { url: string } };
         sv.pending--;
+        // Paying: off to Paystack's secure checkout. The app confirms the payment when the client comes back.
+        if (res.pay?.url) {
+          if (!sv.pending && res.state) adopt(res.state, res.rev);
+          toast('Opening secure payment…');
+          window.location.assign(res.pay.url);
+          return;
+        }
         if (res.signedOut) {
           token.current = null;
           writeToken(null);
@@ -223,11 +232,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       const r = await fetch('/api/state', { cache: 'no-store', headers: token.current ? { authorization: `Bearer ${token.current}` } : {} });
       if (!r.ok) throw new Error('no server');
-      const body = (await r.json()) as { rev: number; env: string; state: AppState };
+      const body = (await r.json()) as { rev: number; env: string; payments?: string; state: AppState };
       if (!alive || !body?.state) return;
       server.current = { rev: body.rev, pending: 0 };
+      payments.current = body.payments || 'simulated';
       setEnv(body.env || 'server');
       setState({ ...body.state, sessionUserId: userId && body.state.users[userId] ? userId : null });
+      // Back from Paystack's checkout: confirm the payment, then open the job it was for.
+      const q = new URLSearchParams(window.location.search);
+      const ref = q.get('reference') || q.get('trxref');
+      if (q.has('paid') || ref) window.history.replaceState(null, '', window.location.pathname);
+      if (q.get('paid') === '0' && !ref) toast('Payment cancelled. Nothing was taken.');
+      if (ref && userId) {
+        toast('Confirming your payment…');
+        const c = await fetch('/api/pay/confirm', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token.current}` },
+          body: JSON.stringify({ reference: ref }),
+        }).catch(() => null);
+        const res = c ? ((await c.json().catch(() => null)) as { ok?: boolean; message?: string; jobId?: string; rev: number; state: AppState } | null) : null;
+        if (!alive) return;
+        if (res?.state) adopt(res.state, res.rev);
+        toast(res?.message ?? "We couldn't confirm your payment yet. If you were charged, it will show here within a few minutes.");
+        if (res?.jobId && res.state?.jobs.some((j) => j.id === res.jobId)) setStack([{ name: 'home' }, { name: 'job', jobId: res.jobId }]);
+      }
     })()
       .catch(() => {});
     return () => {
@@ -257,6 +285,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const nonce = Math.random().toString(36).slice(2, 10) + now.toString(36).slice(-4);
         const userId = stateRef.current.sessionUserId;
         let next = reduce(stateRef.current, a, now, nonce);
+        // Taking real money: nothing changes on screen until Paystack confirms the payment.
+        if (server.current && payments.current !== 'simulated' && PAYING_ACTIONS.includes(a.type)) {
+          toast('Opening secure payment…');
+          sendToServer({ userId: userId ?? '', action: a, now, nonce });
+          return next;
+        }
         // Without a server, this device plays the server's part: simulated payouts and the 3-day releases.
         if (!server.current) next = systemTick(next, now, { simulatePayouts: true }) ?? next;
         setState(next);

@@ -1,4 +1,4 @@
-import { AUTH_ONLY_ACTIONS, DEMO_ONLY_ACTIONS, DomainError, LOCAL_ONLY_ACTIONS, SYSTEM_ONLY_ACTIONS, reduce, systemTick, type Action, type SignupProfile } from '../src/domain/actions';
+import { AUTH_ONLY_ACTIONS, DEMO_ONLY_ACTIONS, DomainError, LOCAL_ONLY_ACTIONS, SYSTEM_ONLY_ACTIONS, SYSTEM_USER, reduce, systemTick, type Action, type SignupProfile } from '../src/domain/actions';
 import { seedState } from '../src/domain/seed';
 import type { AppState } from '../src/domain/types';
 
@@ -97,7 +97,44 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
     return p;
   }
 
-  return { snapshot, apply, register, tick };
+  /** Changes the state directly (payment records). Return null to leave it as it was. */
+  function mutate(fn: (draft: AppState) => AppState | null | void): Promise<boolean> {
+    const run = async () => {
+      const draft = structuredClone(state);
+      const out = fn(draft);
+      if (out === null) return false;
+      state = out ?? draft;
+      rev += 1;
+      await storage.save(state, rev);
+      return true;
+    };
+    const p = queue.then(run, run);
+    queue = p;
+    return p;
+  }
+
+  /** Runs one of Allyfe's own actions (settlePayout…) as the system user. */
+  function system(action: Action, now = Date.now()): Promise<ActionResult> {
+    const run = async (): Promise<ActionResult> => {
+      try {
+        const next = reduce({ ...state, sessionUserId: SYSTEM_USER }, action, now, 'sys' + now.toString(36) + rev.toString(36));
+        next.sessionUserId = null;
+        state = next;
+        rev += 1;
+        await storage.save(state, rev);
+        return { ok: true, rev, state };
+      } catch (e) {
+        if (e instanceof DomainError) return { ok: false, status: 422, error: e.message, rev, state };
+        console.error('system action failed', action.type, e);
+        return { ok: false, status: 500, error: 'Something went wrong.', rev, state };
+      }
+    };
+    const p = queue.then(run, run);
+    queue = p;
+    return p;
+  }
+
+  return { snapshot, apply, register, tick, mutate, system };
 }
 
 export function memoryStorage(): Storage {

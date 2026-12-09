@@ -10,6 +10,10 @@ import { normalizePhone } from '../src/domain/rules';
 import type { SignupProfile } from '../src/domain/actions';
 import { viewFor } from '../src/domain/view';
 import { MediaError, createMediaStore, r2ConfigFromEnv } from './r2';
+import { BANK_CODES, paystackApi } from './paystack';
+import { BankLookupError, createPayments, stripVerified } from './payments';
+import { PAYING_ACTIONS, type Action } from '../src/domain/actions';
+import type { BankDetails } from '../src/domain/types';
 
 const PORT = Number(process.env.PORT) || 3000;
 const APP_ENV = process.env.APP_ENV || 'local';
@@ -31,10 +35,33 @@ const MIME: Record<string, string> = {
 const storage = process.env.DATABASE_URL ? await postgresStorage(process.env.DATABASE_URL) : fileStorage(process.env.DATA_FILE || 'data/state.json');
 // Testing shortcuts (reset, demo approvals, moving dates) are never allowed in production.
 const DEMO = APP_ENV !== 'production';
-const core = await createCore(storage, { allowDemoActions: DEMO });
-// Releases payments clients didn't respond to within 3 days, and completes simulated payouts.
-// Simulated until Paystack Transfers and Refunds are connected (then their webhooks report the results).
-setInterval(() => void core.tick(), 60_000).unref();
+// Real payments when a Paystack secret key is set. Payouts become real bank transfers only with PAYSTACK_TRANSFERS=on
+// (Paystack allows transfers on Registered Business accounts only).
+const PAYSTACK_KEY = process.env.PAYSTACK_SECRET_KEY?.trim() || '';
+if (APP_ENV === 'production' && PAYSTACK_KEY.startsWith('sk_test_')) console.warn('WARNING: production is using a Paystack TEST key.');
+const core = await createCore(storage, { allowDemoActions: DEMO, simulatePayouts: !PAYSTACK_KEY });
+const paystack = PAYSTACK_KEY ? paystackApi(PAYSTACK_KEY) : undefined;
+const payments = paystack ? createPayments({ core, api: paystack, secretKey: PAYSTACK_KEY, transfers: process.env.PAYSTACK_TRANSFERS === 'on', demo: DEMO }) : undefined;
+const PAYMENTS = !payments ? 'simulated' : PAYSTACK_KEY.startsWith('sk_live_') ? 'paystack-live' : 'paystack-test';
+let paystackStatus = paystack ? 'checking' : 'not set up';
+if (paystack)
+  paystack
+    .banks()
+    .then((banks) => {
+      paystackStatus = 'connected';
+      const known = new Set(banks.map((b) => b.code));
+      const missing = Object.entries(BANK_CODES).filter(([, c]) => !known.has(c));
+      if (missing.length) console.warn('Paystack does not list these bank codes:', missing.map(([n, c]) => `${n} ${c}`).join(', '));
+    })
+    .catch((e: Error) => {
+      paystackStatus = /invalid key|unauthori[sz]ed/i.test(e.message) ? 'key rejected' : 'unreachable';
+      console.error('Paystack check failed:', e.message);
+    });
+// Releases payments clients didn't respond to within 3 days. Without Paystack, payouts are simulated here;
+// with it, each payout and refund goes to Paystack and its webhook reports the result.
+setInterval(() => {
+  void core.tick().then(() => payments?.process());
+}, 60_000).unref();
 // Real texts when Termii is configured; otherwise staging shows the code on screen and production refuses.
 const sms = process.env.TERMII_API_KEY ? termiiSender(process.env.TERMII_API_KEY, process.env.TERMII_SENDER_ID || 'Allyfe', process.env.TERMII_BASE_URL) : undefined;
 const auth = await createAuth({ store: storage.auth, sms, showCodes: DEMO });
@@ -55,6 +82,19 @@ async function withMedia<A extends { type: string }>(action: A, userId: string):
 
 const userIdForPhone = (phone: string) => Object.values(core.snapshot().state.users).find((u) => normalizePhone(u.phone) === phone)?.id;
 const bearer = (req: IncomingMessage) => /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+/** The address people reach this server on, for Paystack to send them back to after paying. */
+const originOf = (req: IncomingMessage) => process.env.PUBLIC_URL?.replace(/\/$/, '') || `${String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0]}://${req.headers.host}`;
+/** Bank details as the bank has them (server-checked), or a message for the person. */
+async function checkedBank(bank: BankDetails): Promise<{ bank: BankDetails } | { status: number; error: string }> {
+  const plain = stripVerified({ bank }).bank!;
+  if (!payments) return { bank: plain };
+  try {
+    return { bank: await payments.verifyBank(plain) };
+  } catch (e) {
+    if (e instanceof BankLookupError) return { status: e.status, error: e.message };
+    throw e;
+  }
+}
 const nonce = () => randomBytes(9).toString('base64url').toLowerCase().replace(/[^a-z0-9]/g, '').padEnd(8, 'x').slice(0, 16);
 
 function send(res: ServerResponse, status: number, body?: unknown) {
@@ -97,7 +137,8 @@ async function serveStatic(pathname: string, res: ServerResponse) {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   try {
-    if (url.pathname === '/api/health') return send(res, 200, { ok: true, env: APP_ENV, rev: core.snapshot().rev, media: media.enabled ? 'r2' : 'inline' });
+    if (url.pathname === '/api/health')
+      return send(res, 200, { ok: true, env: APP_ENV, rev: core.snapshot().rev, media: media.enabled ? 'r2' : 'inline', payments: PAYMENTS, paystack: paystackStatus, transfers: process.env.PAYSTACK_TRANSFERS === 'on' ? 'on' : 'off' });
     if (url.pathname === '/api/state' && req.method === 'GET') {
       const { rev, state } = core.snapshot();
       if (url.searchParams.get('since') === String(rev)) {
@@ -106,14 +147,20 @@ const server = createServer(async (req, res) => {
       }
       // Each person gets only what they're allowed to see.
       const userId = auth.userFor(bearer(req));
-      return send(res, 200, { rev, env: APP_ENV, state: viewFor(state, userId && state.users[userId] ? userId : null) });
+      return send(res, 200, { rev, env: APP_ENV, payments: PAYMENTS, state: viewFor(state, userId && state.users[userId] ? userId : null) });
     }
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
+      let raw: string;
       let body: Record<string, unknown>;
       try {
-        body = JSON.parse((await readBody(req)) || '{}');
+        raw = await readBody(req);
       } catch {
         return send(res, 413, { error: 'That upload is too large. Try a smaller photo.' });
+      }
+      try {
+        body = JSON.parse(raw || '{}');
+      } catch {
+        return send(res, 400, { error: 'Bad request.' });
       }
       const users = () => core.snapshot().state.users;
       switch (url.pathname) {
@@ -125,9 +172,41 @@ const server = createServer(async (req, res) => {
           const req0 = body as Parameters<typeof core.apply>[0];
           const m = req0.action ? await withMedia(req0.action, userId ?? '') : { action: req0.action };
           if ('error' in m) return send(res, m.status, { error: m.error });
-          const r = await core.apply({ ...req0, action: m.action, userId: userId ?? '' });
+          let action: Action = m.action;
+          const viewNow = () => viewFor(core.snapshot().state, userId && core.snapshot().state.users[userId] ? userId : null);
+          // A new bank account is looked up with the bank before the name check.
+          if (action?.type === 'setPayoutAccount') {
+            const b = await checkedBank(action.bank);
+            if ('error' in b) return send(res, b.status, { error: b.error, rev: core.snapshot().rev, state: viewNow() });
+            action = { ...action, bank: b.bank };
+          }
+          // With Paystack, an action that takes the client's money waits for the payment at checkout.
+          if (payments && userId && PAYING_ACTIONS.includes(action?.type)) {
+            const now = Number.isFinite(req0.now) && Math.abs(req0.now - Date.now()) < 60_000 ? req0.now : Date.now();
+            const p = await payments.start(userId, action, now, String(req0.nonce ?? ''), originOf(req));
+            if (p.kind === 'pay') return send(res, 402, { pay: { url: p.url, ref: p.ref, amount: p.amount }, rev: core.snapshot().rev, state: viewNow() });
+            if (p.kind === 'error') return send(res, p.status, { error: p.error, rev: core.snapshot().rev, state: viewNow() });
+          }
+          const r = await core.apply({ ...req0, action, userId: userId ?? '' });
+          if (r.ok) void payments?.process();
           const view = viewFor(r.state, userId && r.state.users[userId] ? userId : null);
           return r.ok ? send(res, 200, { rev: r.rev, state: view }) : send(res, r.status, { error: r.error, rev: r.rev, state: view });
+        }
+        case '/api/pay/confirm': {
+          // The client is back from Paystack's checkout: confirm the payment and apply what it paid for.
+          const userId = auth.userFor(bearer(req));
+          if (!userId || !users()[userId]) return send(res, 401, { error: 'Please sign in again.', signedOut: true });
+          if (!payments) return send(res, 404, { error: 'Payments are not set up here.' });
+          const r = await payments.complete(String(body.reference ?? ''), userId);
+          void payments.process();
+          const { rev, state } = core.snapshot();
+          return send(res, r.ok ? 200 : r.status, { ...r, rev, state: viewFor(state, userId) });
+        }
+        case '/api/paystack/webhook': {
+          if (!payments) return send(res, 404, { error: 'Not found' });
+          const ok = await payments.webhook(raw, req.headers['x-paystack-signature'] as string | undefined);
+          if (ok) void payments.process();
+          return send(res, ok ? 200 : 401, { ok });
         }
         case '/api/auth/start': {
           const r = await auth.start(String(body.phone ?? ''), body.purpose === 'signup' ? 'signup' : 'signin', (p) => !!userIdForPhone(p));
@@ -140,7 +219,13 @@ const server = createServer(async (req, res) => {
         case '/api/auth/register': {
           const phone = auth.takeTicket(String(body.ticket ?? ''));
           if (!phone) return send(res, 400, { error: 'Your phone check has expired. Start again.' });
-          const m = await withMedia({ type: 'registerUser', profile: body.profile as SignupProfile }, '');
+          let profile = body.profile as SignupProfile;
+          if (profile && typeof profile === 'object' && 'bank' in profile && profile.bank) {
+            const b = await checkedBank(profile.bank);
+            if ('error' in b) return send(res, b.status, { error: b.error });
+            profile = { ...profile, bank: b.bank };
+          }
+          const m = await withMedia({ type: 'registerUser', profile }, '');
           if ('error' in m) return send(res, m.status, { error: m.error });
           const r = await core.register(phone, m.action.profile, nonce());
           if (!r.ok) return send(res, r.status, { error: r.error });
