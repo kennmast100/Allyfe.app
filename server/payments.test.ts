@@ -5,6 +5,7 @@ import { BankLookupError, createPayments, stripVerified } from './payments';
 import { PaystackError, type PaystackApi } from './paystack';
 import type { Action } from '../src/domain/actions';
 import { earliestWorkDay } from '../src/domain/rules';
+import { fixtureState } from '../src/domain/fixtures';
 
 const SECRET = 'sk_test_fake';
 
@@ -66,7 +67,7 @@ const post: Action = {
 
 /** A client with a quotation waiting to be accepted (workmanship only, so the price is fixed). */
 async function setup(opts: { transfers?: boolean; demo?: boolean } = {}) {
-  const core = await createCore(memoryStorage(), { simulatePayouts: false });
+  const core = await createCore(memoryStorage(), { simulatePayouts: false, seed: fixtureState });
   const api = fakePaystack();
   const pay = createPayments({ core, api, secretKey: SECRET, transfers: opts.transfers ?? false, demo: opts.demo ?? false });
   await core.apply({ userId: 'c-kenneth', action: post, now: Date.now(), nonce: 'post1aaa' });

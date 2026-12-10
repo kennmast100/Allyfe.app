@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { reduce, type Action } from './actions';
-import { seedState } from './seed';
+import { fixtureState } from './fixtures';
 import { supplyNeed } from './rules';
 import { viewFor } from './view';
 import type { AppState, Artisan } from './types';
@@ -11,7 +11,7 @@ const as = (s: AppState, userId: string, ...actions: Action[]) => [{ type: 'sign
 const text = (v: AppState) => JSON.stringify(v);
 
 describe('what each person can see', () => {
-  const s = seedState(T0);
+  const s = fixtureState(T0);
 
   it('signed out: public profiles and posts only, no phone numbers or money', () => {
     const v = viewFor(s, null);
@@ -137,7 +137,7 @@ describe('what each person can see', () => {
 
 describe('admin view', () => {
   it('shows the admin jobs marked not as described, with both phone numbers, and nothing else', () => {
-    const st = seedState(Date.now());
+    const st = fixtureState(Date.now());
     const v = viewFor(st, 'allyfe-admin');
     expect(v.jobs.map((j) => j.id)).toContain('j-nd1');
     const chatJobs = new Set((st.tickets ?? []).map((t) => t.jobId));

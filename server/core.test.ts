@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createCore, memoryStorage } from './core';
 import { reduce, type Action } from '../src/domain/actions';
 import { earliestWorkDay } from '../src/domain/rules';
+import { fixtureState } from '../src/domain/fixtures';
 
 const post: Action = {
   type: 'postJob',
@@ -19,7 +20,7 @@ const post: Action = {
 
 describe('server core', () => {
   it('produces the same ids as the phone did for the same action', async () => {
-    const core = await createCore(memoryStorage());
+    const core = await createCore(memoryStorage(), { seed: fixtureState });
     const now = Date.now();
     const phone = reduce({ ...core.snapshot().state, sessionUserId: 'c-kenneth' }, post, now, 'abc123xyz');
     const r = await core.apply({ userId: 'c-kenneth', action: post, now, nonce: 'abc123xyz' });
@@ -31,7 +32,7 @@ describe('server core', () => {
   });
 
   it('shares changes between users: what one posts, the other sees', async () => {
-    const core = await createCore(memoryStorage());
+    const core = await createCore(memoryStorage(), { seed: fixtureState });
     await core.apply({ userId: 'c-kenneth', action: post, now: Date.now(), nonce: 'n1aaaaaa' });
     const jobId = core.snapshot().state.jobs[0].id;
     const day = core.snapshot().state.jobs[0].preferredDays[0];
@@ -42,7 +43,7 @@ describe('server core', () => {
   });
 
   it('refuses broken rules with the reason and leaves the state alone', async () => {
-    const core = await createCore(memoryStorage());
+    const core = await createCore(memoryStorage(), { seed: fixtureState });
     const before = core.snapshot().rev;
     const r = await core.apply({ userId: 'c-kenneth', action: { type: 'withdraw', amount: 99_000_000 }, now: Date.now(), nonce: 'n3aaaaaa' });
     expect(r.ok).toBe(false);
@@ -51,14 +52,14 @@ describe('server core', () => {
   });
 
   it('rejects unknown users, device-only actions and bad nonces', async () => {
-    const core = await createCore(memoryStorage());
+    const core = await createCore(memoryStorage(), { seed: fixtureState });
     expect((await core.apply({ userId: 'nobody', action: { type: 'withdraw', amount: 5 }, now: Date.now(), nonce: 'n4aaaaaa' })).ok).toBe(false);
     expect((await core.apply({ userId: 'c-kenneth', action: { type: 'signIn', userId: 'co-toolhub' }, now: Date.now(), nonce: 'n5aaaaaa' })).ok).toBe(false);
     expect((await core.apply({ userId: 'c-kenneth', action: { type: 'withdraw', amount: 5 }, now: Date.now(), nonce: '../x' })).ok).toBe(false);
   });
 
   it('refuses payout settlement and auto-release when a phone sends them', async () => {
-    const core = await createCore(memoryStorage());
+    const core = await createCore(memoryStorage(), { seed: fixtureState });
     const a = await core.apply({ userId: 'allyfe-admin', action: { type: 'autoRelease' }, now: Date.now(), nonce: 'n8aaaaaa' });
     expect(a.ok).toBe(false);
     if (!a.ok) expect(a.status).toBe(403);
@@ -67,16 +68,16 @@ describe('server core', () => {
   });
 
   it('can block testing shortcuts such as reset (production)', async () => {
-    const core = await createCore(memoryStorage(), { allowDemoActions: false });
+    const core = await createCore(memoryStorage(), { allowDemoActions: false, seed: fixtureState });
     const r = await core.apply({ userId: 'c-kenneth', action: { type: 'reset' }, now: Date.now(), nonce: 'n7aaaaaa' });
     expect(r.ok).toBe(false);
   });
 
   it('keeps state across restarts', async () => {
     const storage = memoryStorage();
-    const a = await createCore(storage);
+    const a = await createCore(storage, { seed: fixtureState });
     await a.apply({ userId: 'c-kenneth', action: post, now: Date.now(), nonce: 'n6aaaaaa' });
-    const b = await createCore(storage);
+    const b = await createCore(storage, { seed: fixtureState });
     expect(b.snapshot().state.jobs[0].title).toBe('Fix sockets');
     expect(b.snapshot().rev).toBe(2);
   });

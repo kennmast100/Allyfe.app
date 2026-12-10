@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DomainError, SYSTEM_USER, reduce, systemTick, type Action, type BidDraft, type JobDraft } from './actions';
-import { seedState } from './seed';
+import { fixtureState } from './fixtures';
 import { viewFor } from './view';
 import { addRating, billableMaterials, combineOffers, journeyIndex, journeySteps, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
 import type { AppState, Artisan, Job } from './types';
@@ -23,7 +23,7 @@ const flow = (st: AppState, uid: string) =>
   (st.txns[uid] ?? []).reduce((n, x) => n + (x.kind === 'in' ? x.amount : x.kind === 'hold' ? -x.amount : 0), 0);
 /** Everything Allyfe has paid out (or is paying out) to a provider's bank account. */
 const paid = (st: AppState, uid: string) => (st.payouts ?? []).filter((p) => p.userId === uid && p.kind === 'payout').reduce((n, p) => n + p.amount, 0);
-const bal = (st: AppState, uid: string) => (CLIENT_START[uid] ?? 0) + flow(st, uid) - flow(seedState(T0), uid);
+const bal = (st: AppState, uid: string) => (CLIENT_START[uid] ?? 0) + flow(st, uid) - flow(fixtureState(T0), uid);
 
 const WED = '2026-11-04';
 const draft = (over: Partial<JobDraft> = {}): JobDraft => ({
@@ -52,7 +52,7 @@ const bid = (over: Partial<BidDraft> = {}): BidDraft => ({
 
 function posted(over: Partial<JobDraft> = {}) {
   at(T0);
-  const s = as(seedState(T0), 'c-kenneth', { type: 'postJob', draft: draft(over) });
+  const s = as(fixtureState(T0), 'c-kenneth', { type: 'postJob', draft: draft(over) });
   return { s, job: s.jobs[0] };
 }
 function awarded() {
@@ -105,7 +105,7 @@ describe('rules', () => {
     expect(addRating(4, 1, 4.5)).toEqual([4.25, 2]);
   });
   it('ranks a long, strong track record above one lucky review', () => {
-    const base = seedState(T0).users['a-emeka'] as Artisan;
+    const base = fixtureState(T0).users['a-emeka'] as Artisan;
     const veteran = { ...base, id: 'v', rating: 4.8, ratingCount: 150, jobsDone: 160 };
     const newcomer = { ...base, id: 'n', rating: 5, ratingCount: 1, jobsDone: 1 };
     expect(rankArtisans([newcomer, veteran]).map((a) => a.id)).toEqual(['v', 'n']);
@@ -133,12 +133,12 @@ describe('posting', () => {
   });
   it('requires a detailed description', () => {
     at(T0);
-    const s = as(seedState(T0), 'c-kenneth');
+    const s = as(fixtureState(T0), 'c-kenneth');
     expect(() => reduce(s, { type: 'postJob', draft: draft({ desc: 'Tap leaking' }) }, T0)).toThrow(/more detail/);
   });
   it('refuses days less than 24 hours away', () => {
     at(T0);
-    const s = as(seedState(T0), 'c-kenneth');
+    const s = as(fixtureState(T0), 'c-kenneth');
     expect(() => reduce(s, { type: 'postJob', draft: draft({ preferredDays: ['2026-11-03'] }) }, T0)).toThrow(/24 hours/);
   });
 });
@@ -209,7 +209,7 @@ describe('the full journey', () => {
     // ₦20,000 service fee minus the 5% Allyfe fee on a Basic job.
     expect(paid(s, 'a-ibrahim')).toBe(before + 19000);
     // Allyfe: 1,405 client fee on materials + 1,000 client fee on workmanship + 1,000 (5%) from the artisan.
-    expect(s.wallets['allyfe'] - seedState(T0).wallets['allyfe']).toBe(3405);
+    expect(s.wallets['allyfe'] - fixtureState(T0).wallets['allyfe']).toBe(3405);
     expect(J(s, job.id).escrow).toBe(0);
 
     s = as(s, 'c-kenneth', { type: 'rateJob', jobId: job.id, work: 5, attitude: 4, text: 'Neat' });
@@ -243,7 +243,7 @@ describe('the full journey', () => {
   it('applies the 10% rule to the service fee; only an admin releases it; the materials stay with the client', () => {
     let { s, job } = delivered();
     const before = bal(s, 'c-kenneth');
-    const ibrahim = paid(seedState(T0), 'a-ibrahim');
+    const ibrahim = paid(fixtureState(T0), 'a-ibrahim');
     s = as(s, 'a-ibrahim', { type: 'flagMisdescribed', jobId: job.id });
     expect(s.jobs[0].status).toBe('not_as_described');
     expect(bal(s, 'c-kenneth')).toBe(before + 18000 + 1000); // 90% of the workmanship, plus Allyfe's fee on it
@@ -339,7 +339,7 @@ describe('no-shows', () => {
 
 describe('Allyfe Supply demo data', () => {
   it('has a supply request at every stage, with consistent money', () => {
-    const s = seedState(T0);
+    const s = fixtureState(T0);
     const st = (id: string) => [J(s, id).status, J(s, id).supply!.status];
     expect(st('j-v1')).toEqual(['awarded', 'sourcing']);
     expect(st('j-v6')).toEqual(['awarded', 'approval']);
@@ -357,7 +357,7 @@ describe('Allyfe Supply demo data', () => {
 
   it('lets every demo request carry on', () => {
     at(T0);
-    let s = seedState(T0);
+    let s = fixtureState(T0);
     const po2 = J(s, 'j-v2').supply!.orders[0];
     s = as(s, 'v-mile3', { type: 'confirmPO', jobId: 'j-v2', poId: po2.id, confirmed: {} }, { type: 'collectRefusedPO', jobId: 'j-v5', poId: J(s, 'j-v5').supply!.orders[0].id });
     s = as(s, 'c-kenneth', { type: 'receivePO', jobId: 'j-v3', poId: J(s, 'j-v3').supply!.orders[0].id, received: {} }, { type: 'clientReviewSupply', jobId: 'j-v6', ok: true, note: '', override: true });
@@ -372,7 +372,7 @@ describe('Allyfe Supply demo data', () => {
 
 describe('sample projects', () => {
   it('runs both Abuja samples through the whole workflow', () => {
-    const s = seedState(T0);
+    const s = fixtureState(T0);
     const s1 = J(s, 'j-s1');
     expect(s1).toMatchObject({ status: 'completed', escrow: 0, rating: { stars: 5 } });
     expect(s1.supply).toMatchObject({ status: 'complete', repId: 'r-halima', repRating: { stars: 5 } });
@@ -393,7 +393,7 @@ describe('sample projects', () => {
 describe('combined quotation demo', () => {
   it('combines a vendor with half the list and another with the rest into one quotation and two orders', () => {
     at(T0);
-    let s = seedState(T0);
+    let s = fixtureState(T0);
     const sp = J(s, 'j-c1').supply!;
     expect(sp.status).toBe('sourcing');
     // Neither vendor has everything, and nothing is combined automatically.
@@ -424,7 +424,7 @@ describe('combined quotation demo', () => {
 describe('refusing a combined delivery', () => {
   it('returns every vendor\'s goods and tells each vendor', () => {
     at(T0);
-    let s = seedState(T0);
+    let s = fixtureState(T0);
     s = as(s, 'r-halima', { type: 'recommendPlan', jobId: 'j-c1', kind: 'combined', vendorIds: ['v-wuse', 'v-utako'], deliveryFee: 4000 });
     s = as(s, 'c-tolu', { type: 'clientReviewSupply', jobId: 'j-c1', ok: true, note: '' });
     const [w, u] = J(s, 'j-c1').supply!.orders;
@@ -653,7 +653,7 @@ describe('vendor matching', () => {
 
 describe('profiles', () => {
   it('lets an artisan work as a team and keep apprentices', () => {
-    let s = as(seedState(T0), 'a-emeka', { type: 'updateProfile', kind: 'team', teamName: 'Uche Woodworks', teamMembers: ['Emeka Uche', 'Obinna'], bio: '' });
+    let s = as(fixtureState(T0), 'a-emeka', { type: 'updateProfile', kind: 'team', teamName: 'Uche Woodworks', teamMembers: ['Emeka Uche', 'Obinna'], bio: '' });
     s = run(s, { type: 'addApprentice', name: 'Ifeanyi', phone: '0803 222 0000', photo: 'room' });
     const e = s.users['a-emeka'] as Artisan;
     expect(e.kind).toBe('team');
@@ -673,7 +673,7 @@ describe('Allyfe fee', () => {
     const before = paid(s, 'a-ibrahim');
     s = as(s, 'c-kenneth', { type: 'completeJob', jobId: job.id });
     expect(paid(s, 'a-ibrahim')).toBe(before + 27000);
-    expect(s.wallets['allyfe'] - seedState(T0).wallets['allyfe']).toBe(3000 + 2100);
+    expect(s.wallets['allyfe'] - fixtureState(T0).wallets['allyfe']).toBe(3000 + 2100);
     expect(bal(s, 'c-kenneth')).toBe(400000 - 30000 - 2100); // workmanship plus the 7% Allyfe service fee
   });
 });
@@ -784,14 +784,14 @@ describe('refusing materials', () => {
 describe('feed', () => {
   it('lets vendors list materials in stock, but not artisans', () => {
     at(T0);
-    let s = as(seedState(T0), 'v-mile3', { type: 'createPost', image: 'tiles', text: 'New tiles in', stock: { name: 'Floor tiles', price: 9500, unit: 'carton' } });
+    let s = as(fixtureState(T0), 'v-mile3', { type: 'createPost', image: 'tiles', text: 'New tiles in', stock: { name: 'Floor tiles', price: 9500, unit: 'carton' } });
     expect(s.posts[0].stock).toEqual({ name: 'Floor tiles', price: 9500, unit: 'carton' });
     expect(() => as(s, 'a-emeka', { type: 'createPost', image: 'tiles', text: 'x', stock: { name: 'Wood', price: 1, unit: 'x' } })).toThrow(/Only vendors/);
     expect(() => as(s, 'c-kenneth', { type: 'createPost', image: 'tiles', text: 'x' })).toThrow(/artisans and vendors/);
   });
   it('posts, likes and comments', () => {
     at(T0);
-    let s = as(seedState(T0), 'a-emeka', { type: 'createPost', image: 'cabinet', text: 'New kitchen' });
+    let s = as(fixtureState(T0), 'a-emeka', { type: 'createPost', image: 'cabinet', text: 'New kitchen' });
     const pid = s.posts[0].id;
     s = as(s, 'c-kenneth', { type: 'toggleLike', postId: pid }, { type: 'addComment', postId: pid, text: 'Lovely' });
     expect(s.posts[0].likes).toEqual(['c-kenneth']);
@@ -825,7 +825,7 @@ describe('cleaners', () => {
 describe('profile pictures', () => {
   it('any user can set and remove a profile picture', () => {
     at(T0);
-    let s = seedState(T0);
+    let s = fixtureState(T0);
     const pic = 'data:image/jpeg;base64,/9j/4AAQ';
     for (const id of ['c-kenneth', 'a-emeka', 'v-mile3', 'r-ifeoma']) {
       s = as(s, id, { type: 'setProfilePhoto', photo: pic });
@@ -879,7 +879,7 @@ describe('support chat', () => {
 
   it('works on data saved before support existed', () => {
     at(T0);
-    const old = seedState(T0);
+    const old = fixtureState(T0);
     delete old.tickets;
     const s = as(old, 'v-mile3', { type: 'openTicket', topic: 'payment', text: 'My payment for PO-4142 has not arrived.' });
     expect(s.tickets).toHaveLength(1);
@@ -899,12 +899,12 @@ describe('lifestyle essentials', () => {
     expect(J(s, job.id).supply).toBeUndefined();
     expect(J(s, job.id).status).toBe('ready');
     at(T0);
-    expect(() => as(seedState(T0), 'c-kenneth', { type: 'postJob', draft: draft({ ...hair, tier: 'Premium' }) })).toThrow(/Basic or Pro/);
+    expect(() => as(fixtureState(T0), 'c-kenneth', { type: 'postJob', draft: draft({ ...hair, tier: 'Premium' }) })).toThrow(/Basic or Pro/);
   });
 });
 
 describe('admin switches roles', () => {
-  const s0 = () => (at(T0), seedState(T0));
+  const s0 = () => (at(T0), fixtureState(T0));
   it('makes an artisan a supervisor, withdraws their waiting quotations, and can switch them back', () => {
     let { s, job } = posted();
     s = as(s, 'a-david', { type: 'submitBid', jobId: job.id, bid: bid() });
@@ -940,7 +940,7 @@ describe('admin switches roles', () => {
 describe('supervisors', () => {
   it('approve finished Premium work in their city so the client can pay', () => {
     at(T0);
-    let s = seedState(T0);
+    let s = fixtureState(T0);
     expect(J(s, 'j-sv1').status).toBe('supervisor_check');
     expect(s.alerts['s-sunday'].some((a) => a.jobId === 'j-sv1')).toBe(true);
     expect(() => as(s, 's-garba', { type: 'inspectWork', jobId: 'j-sv1', approve: true, note: '' })).toThrow(/Port Harcourt/);
@@ -951,7 +951,7 @@ describe('supervisors', () => {
   });
   it('send work back with a note, and the artisan finishes again', () => {
     at(T0);
-    let s = seedState(T0);
+    let s = fixtureState(T0);
     expect(() => as(s, 's-sunday', { type: 'inspectWork', jobId: 'j-sv1', approve: false, note: 'bad' })).toThrow(/what needs fixing/);
     s = as(s, 's-sunday', { type: 'inspectWork', jobId: 'j-sv1', approve: false, note: 'Silicone at the bottom corner is missing; reseal it.' });
     expect(J(s, 'j-sv1').status).toBe('in_progress');
@@ -962,7 +962,7 @@ describe('supervisors', () => {
   });
   it('see the Premium jobs in their city with the address and numbers, but no money', () => {
     at(T0);
-    const s = seedState(T0);
+    const s = fixtureState(T0);
     const v = viewFor(s, 's-sunday');
     const j = v.jobs.find((x) => x.id === 'j-sv1')!;
     expect(j.addr).not.toBe('');
@@ -988,7 +988,7 @@ describe('no wallets: payouts and refunds', () => {
     s = as(s, 'c-kenneth', { type: 'requestRefund', jobId: job.id });
     const rf = s.payouts![0];
     expect(rf).toMatchObject({ kind: 'refund', userId: 'c-kenneth', status: 'processing', to: 'the card or account you paid with', jobId: job.id });
-    expect(rf.amount).toBe(bal(s, 'c-kenneth') - bal(seedState(T0), 'c-kenneth') + rf.amount - 0); // everything held came back
+    expect(rf.amount).toBe(bal(s, 'c-kenneth') - bal(fixtureState(T0), 'c-kenneth') + rf.amount - 0); // everything held came back
     s = tick(s, clock);
     expect(s.payouts![0].status).toBe('sent');
   });
@@ -1066,7 +1066,7 @@ describe('no wallets: payouts and refunds', () => {
   });
   it('has nothing due the moment the demo data is reset', () => {
     at(T0);
-    expect(systemTick(seedState(T0), T0, { simulatePayouts: true })).toBeNull();
+    expect(systemTick(fixtureState(T0), T0, { simulatePayouts: true })).toBeNull();
   });
   it('only signs up artisans and vendors whose bank account is in their own name', () => {
     at(T0);
@@ -1074,8 +1074,8 @@ describe('no wallets: payouts and refunds', () => {
       role: 'artisan' as const, name: 'Ngozi Peters', city: 'Lagos' as const, area: 'Yaba', kind: 'individual' as const, teamName: '', teamMembers: [], trade: 'Barber' as const,
       categories: [], specialisations: [], years: 3, bio: '', bank: { bankName: 'Kuda', accountNumber: '1234567890', accountName: 'John Doe' },
     };
-    expect(() => reduce(seedState(T0), { type: 'registerUser', phone: '08035550199', profile }, T0, 'reg00001')).toThrow(/doesn't match your name/);
-    const s = reduce(seedState(T0), { type: 'registerUser', phone: '08035550199', profile: { ...profile, bank: { ...profile.bank, accountName: 'PETERS NGOZI A.' } } }, T0, 'reg00002');
+    expect(() => reduce(fixtureState(T0), { type: 'registerUser', phone: '08035550199', profile }, T0, 'reg00001')).toThrow(/doesn't match your name/);
+    const s = reduce(fixtureState(T0), { type: 'registerUser', phone: '08035550199', profile: { ...profile, bank: { ...profile.bank, accountName: 'PETERS NGOZI A.' } } }, T0, 'reg00002');
     const u = s.users[s.sessionUserId!];
     expect(u.payoutTo).toMatchObject({ accountName: 'PETERS NGOZI A.' });
     expect(viewFor(s, 'c-kenneth').users[u.id].payoutTo).toBeUndefined();

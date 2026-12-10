@@ -14,9 +14,9 @@ export type ActionResult = { ok: true; rev: number; state: AppState } | { ok: fa
 const NONCE = /^[a-z0-9]{6,32}$/;
 
 /** Holds the one shared copy of the app state and applies actions to it one at a time. */
-export async function createCore(storage: Storage, opts: { allowDemoActions?: boolean; simulatePayouts?: boolean } = {}) {
+export async function createCore(storage: Storage, opts: { allowDemoActions?: boolean; simulatePayouts?: boolean; seed?: () => AppState } = {}) {
   const loaded = await storage.load();
-  let state: AppState = loaded?.state ?? seedState();
+  let state: AppState = loaded?.state ?? (opts.seed ?? seedState)();
   let rev = loaded?.rev ?? 1;
   if (!loaded) await storage.save(state, rev);
   let queue: Promise<unknown> = Promise.resolve();

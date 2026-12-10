@@ -3,6 +3,7 @@ import { createAuth, memoryAuthStore } from './auth';
 import { createCore, memoryStorage } from './core';
 import type { SignupProfile } from '../src/domain/actions';
 import { normalizePhone } from '../src/domain/rules';
+import { fixtureState } from '../src/domain/fixtures';
 
 const known = new Map([['+2348030001111', 'c-kenneth']]);
 const exists = (p: string) => known.has(p);
@@ -96,7 +97,7 @@ describe('sign up', () => {
     expect(phone).toBe('+2348152223333');
     expect(auth.takeTicket(v.ticket)).toBeNull(); // single use
 
-    const core = await createCore(memoryStorage());
+    const core = await createCore(memoryStorage(), { seed: fixtureState });
     const r = await core.register(phone, artisan, 'signupaa1');
     expect(r.ok).toBe(true);
     const id = (r as { userId: string }).userId;
@@ -109,7 +110,7 @@ describe('sign up', () => {
   });
 
   it('checks each account type’s required details', async () => {
-    const core = await createCore(memoryStorage());
+    const core = await createCore(memoryStorage(), { seed: fixtureState });
     const bad = await core.register('+2348152223334', { ...artisan, bank: { ...artisan.bank, accountNumber: '123' } }, 'signupbb1');
     expect(bad).toMatchObject({ ok: false, error: expect.stringMatching(/10 digits/) });
     const team = await core.register('+2348152223334', { ...artisan, kind: 'team', teamName: 'Uche Plumbing', teamMembers: ['Uche'] }, 'signupbb2');
@@ -121,7 +122,7 @@ describe('sign up', () => {
   });
 
   it('will not create accounts through the normal action endpoint', async () => {
-    const core = await createCore(memoryStorage());
+    const core = await createCore(memoryStorage(), { seed: fixtureState });
     const r = await core.apply({ userId: 'c-kenneth', action: { type: 'registerUser', phone: '+2348152223337', profile: { role: 'client', name: 'X Y Z', city: 'Lagos', area: 'Yaba' } }, now: Date.now(), nonce: 'regxxxx1' });
     expect(r).toMatchObject({ ok: false, status: 400 });
   });
