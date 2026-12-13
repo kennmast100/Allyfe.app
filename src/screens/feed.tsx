@@ -188,7 +188,7 @@ export function PostCard({ post: p, onAuthor, full = false }: { post: Post; onAu
             </b>
             <span className="small">
               {roleLine(a)}
-              {p.place ? ` · ${p.place}` : ''}
+              {p.place && !roleLine(a).includes(p.place) ? ` · ${p.place}` : ''}
             </span>
           </span>
         </button>
