@@ -314,7 +314,23 @@ export type GeoPoint = { lat: number; lng: number; accuracy: number; at: number 
 export type Comment = { id: string; authorId: string; text: string; at: number };
 /** A vendor's post can advertise an item in stock. */
 export type StockItem = { name: string; price: number; unit: string };
-export type Post = { id: string; authorId: string; image: ImageRef; text: string; likes: string[]; comments: Comment[]; at: number; stock?: StockItem };
+export type Post = {
+  id: string;
+  authorId: string;
+  /** The first photo or video (kept for older posts and previews). */
+  image: ImageRef;
+  /** Every photo or video in the post, in order (up to 10). Older posts have only `image`. */
+  media?: ImageRef[];
+  /** Two photos shown with a slider: `media[0]` before the work, `media[1]` after. */
+  beforeAfter?: boolean;
+  /** Where the work was done or the shop is, e.g. "GRA Phase 2". */
+  place?: string;
+  text: string;
+  likes: string[];
+  comments: Comment[];
+  at: number;
+  stock?: StockItem;
+};
 
 export type TxnKind = 'in' | 'out' | 'hold';
 
@@ -400,6 +416,8 @@ export type AppState = {
   txns: Record<string, Txn[]>;
   alerts: Record<string, Alert[]>;
   favourites: Record<string, string[]>;
+  /** Posts each person saved for later. Private: everyone sees only their own. */
+  saved?: Record<string, string[]>;
   /** Support chats. Optional so data saved before support existed still loads. */
   tickets?: SupportTicket[];
   /** Every payout and refund, newest first. Optional so older saved data still loads. */

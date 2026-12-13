@@ -7,9 +7,9 @@ describe('demo data', () => {
   const s = seedState(Date.UTC(2026, 11, 10, 9));
   const users = Object.values(s.users);
 
-  it('starts with no jobs and everyone in Port Harcourt', () => {
+  it('starts with no jobs, a few sample posts, and everyone in Port Harcourt', () => {
     expect(s.jobs).toEqual([]);
-    expect(s.posts).toEqual([]);
+    for (const p of s.posts) expect(s.users[p.authorId], p.id).toBeDefined();
     for (const u of users) expect(u.city, u.id).toBe('Port Harcourt');
   });
 

@@ -91,7 +91,12 @@ export function seedState(now = Date.now()): AppState {
     sessionUserId: null,
     users,
     jobs: [],
-    posts: [],
+    // A few sample posts so the Community feed has something to show: a carousel, a before & after, and stock.
+    posts: [
+      { id: 'p-tiles', authorId: 'a-tiler', image: 'room', media: ['room', 'tiles'], beforeAfter: true, place: 'Eliozu', text: 'Bathroom floor in Eliozu: old cracked tiles out, 60×60 matte grey in. Three days with the team. Slide to see the difference.', likes: ['a-plumber', 'c-chioma'], comments: [{ id: 'cm-t1', authorId: 'c-chioma', text: 'This is so clean! How much for a small bathroom?', at: now - 3 * 3600_000 }, { id: 'cm-t2', authorId: 'a-tiler', text: 'Post the job on Allyfe and I will send a quotation.', at: now - 2 * 3600_000 }], at: now - 5 * 3600_000 },
+      { id: 'p-wood', authorId: 'a-woodworker', image: 'cabinet', media: ['cabinet', 'wardrobe', 'room'], place: 'Rumuola', text: 'Kitchen cabinets and a sliding wardrobe for one family in Rumuola. Swipe to see both rooms.', likes: ['a-painter'], comments: [], at: now - 26 * 3600_000 },
+      { id: 'p-stock', authorId: 'v-mile3', image: 'tiles', media: ['tiles'], place: 'Mile 3 Market', text: 'Fresh stock of 60×60 floor tiles, matte grey and cream. Your Allyfe representative can pick them up for your job.', likes: [], comments: [], at: now - 30 * 3600_000, stock: { name: 'Floor tiles 60×60', price: 9500, unit: 'carton' } },
+    ],
     wallets: {},
     txns: {},
     alerts: {},

@@ -84,6 +84,9 @@ describe('media store', () => {
     expect(m.enabled).toBe(false);
     expect((await m.ingest({ type: 'createPost', image: JPEG } as any, 'a-emeka')).image).toBe(JPEG);
     await expect(m.ingest({ type: 'createPost', image: 'https://evil.example/x.png' } as any, 'a-emeka')).rejects.toThrow(MediaError);
+    // Every photo of a multi-photo post is checked, not just the first.
+    expect((await m.ingest({ type: 'createPost', media: [JPEG, 'tiles'] } as any, 'a-emeka')).media).toEqual([JPEG, 'tiles']);
+    await expect(m.ingest({ type: 'createPost', media: [JPEG, 'https://evil.example/x.png'] } as any, 'a-emeka')).rejects.toThrow(MediaError);
   });
 
   it('reports a failed upload instead of saving a broken link', async () => {

@@ -138,7 +138,7 @@ function mediaSlots(action: Record<string, any>): Slot[] {
     case 'addVerificationFile':
       return one(action, 'image', 'verification', true);
     case 'createPost':
-      return one(action, 'image', 'posts');
+      return [...one(action, 'image', 'posts'), ...many(action.media, 'posts')];
     case 'setProfilePhoto':
       return one(action, 'photo', 'profiles');
     case 'registerUser':

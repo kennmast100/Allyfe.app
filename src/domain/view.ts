@@ -192,6 +192,7 @@ export function viewFor(state: AppState, userId: string | null): AppState {
     txns: own(state.txns),
     alerts: own(state.alerts),
     favourites: own(state.favourites),
+    saved: own(state.saved ?? {}),
     // Support chats: your own; Allyfe admins see every one.
     tickets: me ? (state.tickets ?? []).filter((t) => me.role === 'admin' || t.userId === me.id) : [],
     // Payouts and refunds: your own; admins see all, to retry failed ones.

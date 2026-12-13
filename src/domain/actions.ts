@@ -157,8 +157,12 @@ export type Action =
   | { type: 'addVerificationFile'; key: string; image: ImageRef }
   | { type: 'submitVerification' }
   | { type: 'approveVerification'; userId: string }
-  | { type: 'createPost'; image: ImageRef; text: string; stock?: StockItem }
+  /** `media`: up to 10 photos (at most one video). `image` is the older single-photo form. */
+  | { type: 'createPost'; media?: ImageRef[]; image?: ImageRef; text: string; stock?: StockItem; beforeAfter?: boolean; place?: string }
   | { type: 'toggleLike'; postId: string }
+  | { type: 'toggleSave'; postId: string }
+  /** The author, or an Allyfe admin, removes a post. */
+  | { type: 'deletePost'; postId: string }
   | { type: 'addComment'; postId: string; text: string }
   | { type: 'markAlertsRead' }
   /** Any user except an admin: send a complaint or question to Allyfe. */
@@ -175,6 +179,9 @@ export const AUTH_ONLY_ACTIONS: Action['type'][] = ['registerUser'];
 /** Only the server itself may run these: payout results from the payment provider, and the release timer. */
 export const SYSTEM_ONLY_ACTIONS: Action['type'][] = ['settlePayout', 'autoRelease'];
 /** Actions that take a client's money. With Paystack connected, the server applies them only after the payment is confirmed. */
+/** Most photos (and videos) one feed post can carry. */
+export const MAX_POST_MEDIA = 10;
+
 export const PAYING_ACTIONS: Action['type'][] = ['acceptBid', 'clientReviewSupply'];
 /** What an action would charge this person (Naira), or 0. Throws the action's own error if it would be refused. */
 export function chargeFor(state: AppState, userId: string, action: Action, now: number, nonce: string): number {
@@ -1332,6 +1339,11 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     case 'createPost': {
       const u = me();
       if (u.role !== 'artisan' && u.role !== 'vendor') fail('Only artisans and vendors can post to the feed.');
+      const media = (Array.isArray(action.media) ? action.media : action.image ? [action.image] : []).filter((m): m is string => typeof m === 'string' && !!m);
+      if (!media.length) fail('Add at least one photo.');
+      if (media.length > MAX_POST_MEDIA) fail(`A post can have up to ${MAX_POST_MEDIA} photos.`);
+      if (media.filter((m) => m.startsWith('data:video/') || /\.(mp4|webm|mov)(\?|$)/i.test(m)).length > 1) fail('A post can have one video.');
+      if (action.beforeAfter && media.length !== 2) fail('A before & after post needs exactly two photos: before, then after.');
       if (!action.text.trim()) fail('Add a caption first.');
       let stock: StockItem | undefined;
       if (action.stock) {
@@ -1340,7 +1352,11 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         if (!(action.stock.price > 0)) fail('Add a price.');
         stock = { name: action.stock.name.trim(), price: Math.round(action.stock.price), unit: action.stock.unit.trim() || 'piece' };
       }
-      s.posts.unshift({ id: id('p'), authorId: u.id, image: action.image, text: action.text.trim(), likes: [], comments: [], at: now, ...(stock ? { stock } : {}) });
+      const place = (action.place ?? '').trim().slice(0, 60);
+      s.posts.unshift({
+        id: id('p'), authorId: u.id, image: media[0], media, text: action.text.trim().slice(0, 2200), likes: [], comments: [], at: now,
+        ...(action.beforeAfter ? { beforeAfter: true } : {}), ...(place ? { place } : {}), ...(stock ? { stock } : {}),
+      });
       break;
     }
     case 'toggleLike': {
@@ -1351,6 +1367,26 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       else {
         p.likes.push(u.id);
         if (p.authorId !== u.id) alert(p.authorId, `${u.name} liked your post.`);
+      }
+      break;
+    }
+    case 'toggleSave': {
+      const u = me();
+      if (!s.posts.some((x) => x.id === action.postId)) fail('Post not found.');
+      const list = ((s.saved ??= {})[u.id] ??= []);
+      const i = list.indexOf(action.postId);
+      if (i >= 0) list.splice(i, 1);
+      else list.unshift(action.postId);
+      break;
+    }
+    case 'deletePost': {
+      const u = me();
+      const p = s.posts.find((x) => x.id === action.postId) || fail('Post not found.');
+      if (p.authorId !== u.id && u.role !== 'admin') fail('Only the person who posted this can delete it.');
+      s.posts = s.posts.filter((x) => x.id !== p.id);
+      for (const list of Object.values(s.saved ?? {})) {
+        const i = list.indexOf(p.id);
+        if (i >= 0) list.splice(i, 1);
       }
       break;
     }

@@ -1133,3 +1133,41 @@ describe('no wallets: payouts and refunds', () => {
     expect(viewFor(s, 'c-kenneth').users[u.id].payoutTo).toBeUndefined();
   });
 });
+
+describe('community feed', () => {
+  const start = () => {
+    at(T0);
+    return fixtureState(T0);
+  };
+  it('posts up to ten photos, keeps the first as the cover, and checks before & after', () => {
+    let s = start();
+    expect(() => as(s, 'c-kenneth', { type: 'createPost', media: ['room'], text: 'Hi' })).toThrow(/artisans and vendors/);
+    expect(() => as(s, 'a-emeka', { type: 'createPost', media: [], text: 'Hi' })).toThrow(/at least one photo/);
+    expect(() => as(s, 'a-emeka', { type: 'createPost', media: Array(11).fill('room'), text: 'Hi' })).toThrow(/up to 10/);
+    expect(() => as(s, 'a-emeka', { type: 'createPost', media: ['room', 'tiles', 'cabinet'], beforeAfter: true, text: 'Hi' })).toThrow(/exactly two/);
+    expect(() => as(s, 'a-emeka', { type: 'createPost', media: ['data:video/mp4;base64,AA', 'data:video/mp4;base64,BB'], text: 'Hi' })).toThrow(/one video/);
+    s = as(s, 'a-emeka', { type: 'createPost', media: ['cabinet', 'wardrobe'], text: '  New wardrobe  ', place: ' Rumuola ' });
+    expect(s.posts[0]).toMatchObject({ image: 'cabinet', media: ['cabinet', 'wardrobe'], text: 'New wardrobe', place: 'Rumuola' });
+    s = as(s, 'a-emeka', { type: 'createPost', media: ['room', 'tiles'], beforeAfter: true, text: 'Before and after' });
+    expect(s.posts[0].beforeAfter).toBe(true);
+    // The older single-photo form still works.
+    s = as(s, 'a-emeka', { type: 'createPost', image: 'solar', text: 'Old app' });
+    expect(s.posts[0]).toMatchObject({ image: 'solar', media: ['solar'] });
+  });
+  it('saves privately and lets only the author or an admin delete', () => {
+    let s = start();
+    s = as(s, 'a-emeka', { type: 'createPost', media: ['cabinet'], text: 'Cabinets' });
+    const id = s.posts[0].id;
+    s = as(s, 'c-kenneth', { type: 'toggleSave', postId: id });
+    expect(s.saved?.['c-kenneth']).toEqual([id]);
+    expect(viewFor(s, 'c-ada').saved).toEqual({});
+    expect(viewFor(s, 'c-kenneth').saved).toEqual({ 'c-kenneth': [id] });
+    expect(() => as(s, 'a-chidi', { type: 'deletePost', postId: id })).toThrow(/Only the person/);
+    const gone = as(s, 'a-emeka', { type: 'deletePost', postId: id });
+    expect(gone.posts.some((p) => p.id === id)).toBe(false);
+    expect(gone.saved?.['c-kenneth']).toEqual([]);
+    expect(as(s, 'allyfe-admin', { type: 'deletePost', postId: id }).posts.some((p) => p.id === id)).toBe(false);
+    s = as(s, 'c-kenneth', { type: 'toggleSave', postId: id });
+    expect(s.saved?.['c-kenneth']).toEqual([]);
+  });
+});
