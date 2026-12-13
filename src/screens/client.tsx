@@ -5,6 +5,7 @@ import { isVideo } from '../components/media';
 import type { JobDraft } from '../domain/actions';
 import { mentorsOf } from '../domain/view';
 import { SupplyPanel } from './supply';
+import { Terms } from './shared';
 import {
   ATTITUDE_OPTIONS,
   CATEGORIES,
@@ -376,6 +377,7 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
   const invited = artisanId ? (state.users[artisanId] as Artisan) : undefined;
   const [step, setStep] = useState(category ? 2 : 1);
   const [err, setErr] = useState('');
+  const [showTerms, setShowTerms] = useState(false);
   const [d, setD] = useState<JobDraft>({
     title: '',
     desc: '',
@@ -400,6 +402,13 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
     setStep(step + 1);
     document.querySelector('.content')?.scrollTo(0, 0);
   };
+
+  const closeTerms = () => {
+    setShowTerms(false);
+    // Back where the box to tick is.
+    requestAnimationFrame(() => document.querySelector('.content')?.scrollTo(0, document.querySelector('.content')!.scrollHeight));
+  };
+  if (showTerms) return <Terms onBack={closeTerms} onAgree={() => (set({ honest: true }), closeTerms())} />;
 
   return (
     <>
@@ -568,7 +577,7 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
             <input type="checkbox" checked={d.honest} onChange={(e) => set({ honest: e.target.checked })} />
             <span>
               I have described the job truthfully and agree to the{' '}
-              <button className="link" onClick={() => go({ name: 'terms' })}>
+              <button className="link" onClick={() => setShowTerms(true)}>
                 terms and conditions
               </button>
               .
@@ -1127,6 +1136,7 @@ function BidRow({ bid: b, job }: { bid: Bid; job: Job }) {
         </b>
         <div className="small">
           <Stars rating={a.rating} count={a.ratingCount} /> · {dayLabel(b.day)}
+          {b.newDay && <span className="tag warn xs" style={{ marginLeft: 6 }}>New day</span>}
         </div>
         <div className="small">
           {c.billable.length ? `${c.billable.length} material${c.billable.length > 1 ? 's' : ''} · priced by vendors` : 'No materials to buy'}
@@ -1158,9 +1168,15 @@ export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
       <div className="card mt12">
         <div className="small">
           Comes on <b className="ink">{dayLabel(b.day)}</b>
+          {b.newDay && <span className="tag warn xs" style={{ marginLeft: 6 }}>New day</span>}
         </div>
         {b.message && <p className="t13 m6">“{b.message}”</p>}
       </div>
+      {b.newDay && (
+        <Notice tone="info" icon="i">
+          {af} is busy on the days you picked ({j.preferredDays.map(dayLabel).join(', ')}) and suggests <b>{dayLabel(b.day)}</b> instead. If you accept this quotation, the work is booked for {dayLabel(b.day)}. If that day doesn't suit you, choose another artisan.
+        </Notice>
+      )}
       <h3>Quotation</h3>
       <div className="card">
         <QuoteTable lines={c.billable} covered={c.covered} serviceFee={b.serviceFee} tier={j.tier} />

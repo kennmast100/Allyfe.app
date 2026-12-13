@@ -607,10 +607,16 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
         return { key: item.key, name: item.name, unit: item.unit, unitPrice: 0, qty, ...(l.spec?.trim() ? { spec: l.spec.trim().slice(0, 120) } : {}) };
       });
       if (!(b.serviceFee > 0)) fail('Set your service fee.');
-      if (!j.preferredDays.includes(b.day)) fail('Pick one of the days the client chose.');
+      if (typeof b.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(b.day)) fail('Pick a day for the work.');
       if (b.day < today) fail('That day has passed. Pick another.');
-      j.bids.push({ id: id('b'), artisanId: a.id, lines, serviceFee: Math.round(b.serviceFee), day: b.day, message: b.message.trim(), status: 'pending', at: now });
-      alert(j.clientId, `${a.name} sent a quotation for “${j.title}”: ${formatNaira(b.serviceFee)} workmanship${lines.length ? ` and ${lines.length} material${lines.length > 1 ? 's' : ''} for market vendors to price` : ''}.`, j.id);
+      // Busy on all the client's days: the artisan may suggest another, with the same 24-hour notice a new job gets.
+      const newDay = !j.preferredDays.includes(b.day);
+      if (newDay) {
+        if (b.day < earliestWorkDay(now)) fail('Suggest a day at least 24 hours from now, so materials can be bought and delivered.');
+        if (b.day > dayKey(new Date(now + 90 * 24 * 3600_000))) fail('Suggest a day within the next three months.');
+      }
+      j.bids.push({ id: id('b'), artisanId: a.id, lines, serviceFee: Math.round(b.serviceFee), day: b.day, ...(newDay ? { newDay: true } : {}), message: b.message.trim(), status: 'pending', at: now });
+      alert(j.clientId, `${a.name} sent a quotation for “${j.title}”: ${formatNaira(b.serviceFee)} workmanship${lines.length ? ` and ${lines.length} material${lines.length > 1 ? 's' : ''} for market vendors to price` : ''}.${newDay ? ` They are busy on your days and suggest ${b.day} instead.` : ''}`, j.id);
       break;
     }
     case 'acceptBid': {

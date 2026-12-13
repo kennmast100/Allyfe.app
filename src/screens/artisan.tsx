@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Avatar, Icon, Picture } from '../components/art';
-import { BackBar, Calendar, Empty, Journey, MapLink, MediaInput, Notice, PersonRow, SimButton, StatusTag, TopBar, dayLabel, timeAgo } from '../components/ui';
+import { BackBar, Calendar, Empty, Journey, MapLink, MediaInput, Notice, PersonRow, SimButton, StatusTag, TopBar, dayLabel, ago, timeAgo } from '../components/ui';
 import { VERIFICATION_ITEMS } from '../domain/actions';
 import {
   CLOSED_STATUSES,
@@ -19,6 +19,7 @@ import {
   serviceName,
   paidOut,
   autoReleaseAt,
+  earliestWorkDay,
 } from '../domain/rules';
 import type { Artisan, Job, QuoteLine } from '../domain/types';
 import { useApp } from '../store/store';
@@ -303,7 +304,7 @@ export function ArtisanJob({ job: j }: { job: Job }) {
       <>
         <BackBar label="Jobs" />
         <JobHeader job={j} />
-        <PersonRow user={client} sub={`Client · ${client.area.split(',')[0]} · posted ${timeAgo(j.createdAt)} ago`} />
+        <PersonRow user={client} sub={`Client · ${client.area.split(',')[0]} · posted ${ago(j.createdAt)}`} />
         <JobDetails job={j} hideAddress />
         {j.deliveredMaterials.length > 0 && (
           <>
@@ -480,6 +481,7 @@ export function QuoteForm({ jobId }: { jobId: string }) {
   const [custom, setCustom] = useState({ name: '', price: '', qty: '1' });
   const [fee, setFee] = useState('');
   const [day, setDay] = useState<string[]>(j?.preferredDays.slice(0, 1) ?? []);
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   if (!j) return <BackBar />;
   const catalog = MATERIALS[j.category];
@@ -617,8 +619,39 @@ export function QuoteForm({ jobId }: { jobId: string }) {
         </p>
       )}
 
-      <label className="f">Which of the client's days?</label>
-      <Calendar selected={day} onChange={setDay} max={1} allowed={j.preferredDays} />
+      {!busy ? (
+        <>
+          <label className="f">Which of the client's days?</label>
+          <Calendar key="client-days" selected={day} onChange={setDay} max={1} allowed={j.preferredDays} />
+          <button
+            className="link small mt8"
+            onClick={() => {
+              setBusy(true);
+              setDay([]);
+            }}
+          >
+            Busy on these days? Suggest a new day
+          </button>
+        </>
+      ) : (
+        <>
+          <label className="f">Suggest a new day</label>
+          <Notice tone="info" icon="i">
+            {firstName(state.users[j.clientId]?.name ?? 'The client')} picked {j.preferredDays.map(dayLabel).join(', ')}. Your quotation will show your day as a new date. They can accept it or choose another artisan.
+          </Notice>
+          <Calendar key="new-day" selected={day} onChange={setDay} max={1} minDay={earliestWorkDay(Date.now())} />
+          {day[0] && <p className="small mt8">You suggest: <b className="ink">{dayLabel(day[0])}</b></p>}
+          <button
+            className="link small mt8"
+            onClick={() => {
+              setBusy(false);
+              setDay(j.preferredDays.slice(0, 1));
+            }}
+          >
+            Use one of the client's days instead
+          </button>
+        </>
+      )}
 
       <label className="f" htmlFor="qmsg">
         Message to the client <em>(optional)</em>
@@ -673,7 +706,7 @@ export function Applied({ jobId }: { jobId: string }) {
       </p>
       <div className="card">
         <b>{j.title}</b>
-        <div className="small mb8">Start day: {dayLabel(b.day)}</div>
+        <div className="small mb8">Start day: {dayLabel(b.day)}{b.newDay ? ' · new day you suggested' : ''}</div>
         <QuoteTable lines={b.lines} serviceFee={b.serviceFee} tier={j.tier} />
         {b.message && <p className="t13 m6">“{b.message}”</p>}
       </div>

@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { Avatar, Icon } from '../components/art';
-import { BackBar, Empty, MapLink, Notice, TopBar, dayLabel, timeAgo } from '../components/ui';
+import { BackBar, Empty, MapLink, Notice, TopBar, dayLabel, ago, timeAgo } from '../components/ui';
 import { vendorServes } from '../domain/actions';
 import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, clientFeePercent, combineOffers, compareOffers, formatNaira, fullAddress, planDue, poTotal, serviceName, supplyFunds, supplyNeed, paidOut, autoReleaseAt } from '../domain/rules';
 import type { SupplyOption } from '../domain/rules';
@@ -763,7 +763,7 @@ function MyOffer({ job, offer }: { job: Job; offer: SupplyOffer }) {
             <b>{formatNaira(total)}</b>
           </div>
         </div>
-        <div className="small mt6">Sent {timeAgo(offer.at)} ago. The representative is comparing offers.</div>
+        <div className="small mt6">Sent {ago(offer.at)}. The representative is comparing offers.</div>
       </div>
     </>
   );
@@ -1503,7 +1503,7 @@ export function VendorProfile({ id }: { id: string }) {
             <div className="q-row" key={i}>
               <span>
                 {p.name}
-                <small>{timeAgo(p.at)} ago</small>
+                <small>{ago(p.at)}</small>
               </span>
               <b>{formatNaira(p.unitPrice)}</b>
             </div>

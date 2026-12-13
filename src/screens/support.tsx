@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Avatar, Icon } from '../components/art';
-import { BackBar, Empty, TopBar, timeAgo } from '../components/ui';
+import { BackBar, Empty, TopBar, ago, timeAgo } from '../components/ui';
 import { SUPPORT_TOPICS, awaitingAllyfe } from '../domain/rules';
 import type { Job, SupportTicket, SupportTopic, User } from '../domain/types';
 import { useApp } from '../store/store';
@@ -219,7 +219,7 @@ export function TicketChat({ ticketId }: { ticketId: string }) {
       <BackBar label={admin ? 'Support' : 'Help'} />
       <h2>{t.ref}</h2>
       <p className="sub">
-        {SUPPORT_TOPICS[t.topic].label} · {t.status === 'resolved' ? 'Resolved' : 'Open'} · started {timeAgo(t.at)} ago
+        {SUPPORT_TOPICS[t.topic].label} · {t.status === 'resolved' ? 'Resolved' : 'Open'} · started {ago(t.at)}
       </p>
       {admin && owner && (
         <div className="card mb8">

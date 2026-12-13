@@ -132,6 +132,8 @@ export type Bid = {
   lines: QuoteLine[];
   serviceFee: number;
   day: string;
+  /** The artisan is busy on all the client's days and suggests `day` instead. Accepting the bid books that day. */
+  newDay?: boolean;
   message: string;
   status: BidStatus;
   at: number;

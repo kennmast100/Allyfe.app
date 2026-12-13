@@ -158,6 +158,21 @@ describe('bidding', () => {
     expect(() => as(s, 'a-femi', { type: 'submitBid', jobId: job.id, bid: bid() })).toThrow(/Lagos|Port Harcourt/);
     expect(() => as(s, 'a-emeka', { type: 'submitBid', jobId: job.id, bid: bid() })).toThrow(DomainError);
   });
+  it('lets a busy artisan suggest a new day, which the client books by accepting', () => {
+    let { s, job } = posted();
+    expect(() => as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ day: '2026-11-02' }) })).toThrow(/24 hours/);
+    expect(() => as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ day: '2027-03-01' }) })).toThrow(/three months/);
+    expect(() => as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ day: '' }) })).toThrow(/Pick a day/);
+    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ day: '2026-11-06' }) });
+    expect(s.jobs[0].bids[0]).toMatchObject({ day: '2026-11-06', newDay: true });
+    expect(s.alerts['c-kenneth'][0].text).toMatch(/busy on your days and suggest 2026-11-06/);
+    s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: s.jobs[0].bids[0].id });
+    expect(J(s, job.id).scheduledDay).toBe('2026-11-06');
+    // A day the client picked is not a new day.
+    const again = posted();
+    const t = as(again.s, 'a-ibrahim', { type: 'submitBid', jobId: again.job.id, bid: bid() });
+    expect(t.jobs[0].bids[0].newDay).toBeUndefined();
+  });
   it('blocks unverified artisans', () => {
     const { s, job } = posted({ category: 'Electrician', title: 'Sockets' });
     expect(() => as(s, 'a-grace', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [] }) })).toThrow(/verification/);

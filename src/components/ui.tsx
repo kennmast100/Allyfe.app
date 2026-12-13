@@ -325,6 +325,12 @@ export function timeAgo(at: number, now = Date.now()) {
   return new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
 
+/** “5m ago”, “just now”, or “on 5 Nov” for older dates: for use inside a sentence. */
+export function ago(at: number, now = Date.now()) {
+  const t = timeAgo(at, now);
+  return t === 'Just now' ? 'just now' : /^\d+[mhd]$/.test(t) ? `${t} ago` : `on ${t}`;
+}
+
 /** Full-screen photo viewer: job photos, community posts, profile pictures. */
 export function Lightbox({ media, start = 0, onClose, label = 'Photo' }: { media: string[]; start?: number; onClose: () => void; label?: string }) {
   const [i, setI] = useState(start);

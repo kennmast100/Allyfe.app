@@ -578,10 +578,14 @@ export function Me() {
 }
 
 /* ---------------- Terms ---------------- */
-export function Terms() {
+/** Opened from the job form, `onBack` returns to the form (with everything filled in kept) and `onAgree` ticks the box there. */
+export function Terms({ onBack, onAgree }: { onBack?: () => void; onAgree?: () => void } = {}) {
+  useEffect(() => {
+    document.querySelector('.content')?.scrollTo(0, 0);
+  }, []);
   return (
     <>
-      <BackBar />
+      <BackBar label={onBack ? 'Back to your job' : 'Back'} onBack={onBack} />
       <h2>Terms & conditions</h2>
       <p className="sub">The rules that keep Allyfe fair for clients, artisans and vendors. Summary for this test version; the full legal text follows before launch.</p>
       <div className="terms">
@@ -616,6 +620,11 @@ export function Terms() {
         <h4>10. Location</h4>
         <p>Jobs are only sent to artisans and vendors in the same city as the client.</p>
       </div>
+      {onAgree && (
+        <button className="btn primary mt16" onClick={onAgree}>
+          I agree, back to my job
+        </button>
+      )}
     </>
   );
 }

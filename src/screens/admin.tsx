@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Avatar } from '../components/art';
-import { BackBar, Empty, Notice, PersonRow, StatusTag, TopBar, timeAgo } from '../components/ui';
+import { BackBar, Empty, Notice, PersonRow, StatusTag, TopBar, ago } from '../components/ui';
 import { CLOSED_STATUSES, formatNaira } from '../domain/rules';
 import type { Job } from '../domain/types';
 import { useApp } from '../store/store';
@@ -79,7 +79,7 @@ function CaseRow({ job: j, onOpen }: { job: Job; onOpen: () => void }) {
         <div className="small">
           {a?.name ?? 'No artisan'} · client {c?.name} · {j.city}
         </div>
-        <div className="small">{m ? (m.decided ? `Decided: ${m.decided.outcome === 'artisan' ? 'paid to artisan' : 'returned to client'}` : `Marked ${timeAgo(m.at)} ago`) : 'Concern raised by the client'}</div>
+        <div className="small">{m ? (m.decided ? `Decided: ${m.decided.outcome === 'artisan' ? 'paid to artisan' : 'returned to client'}` : `Marked ${ago(m.at)}`) : 'Concern raised by the client'}</div>
       </div>
       {m && (
         <span className="tr">
@@ -125,7 +125,7 @@ export function AdminCase({ job: j }: { job: Job }) {
       )}
       {m?.decided && (
         <Notice tone="info" icon="✓">
-          {m.decided.outcome === 'artisan' ? `Released ${formatNaira(m.fee)} to ${a?.name}` : `Returned ${formatNaira(m.fee)} to ${c.name}`} · {m.decided.by}, {timeAgo(m.decided.at)} ago. “{m.decided.note}”
+          {m.decided.outcome === 'artisan' ? `Released ${formatNaira(m.fee)} to ${a?.name}` : `Returned ${formatNaira(m.fee)} to ${c.name}`} · {m.decided.by}, {ago(m.decided.at)}. “{m.decided.note}”
         </Notice>
       )}
       {!m && j.status === 'disputed' && <Notice>The client raised a concern on this job. Contact both people to settle it.</Notice>}

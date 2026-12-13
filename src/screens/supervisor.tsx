@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Avatar, CategoryIcon } from '../components/art';
-import { BackBar, Empty, Notice, PersonRow, StatusTag, TopBar, dayLabel, timeAgo } from '../components/ui';
+import { BackBar, Empty, Notice, PersonRow, StatusTag, TopBar, dayLabel, ago } from '../components/ui';
 import type { Job, Supervisor } from '../domain/types';
 import { useApp } from '../store/store';
 import { History, JobDetails } from './client';
@@ -146,7 +146,7 @@ export function SupervisorJob({ job: j }: { job: Job }) {
               <div key={k} className="card">
                 <b className="t13">{i.outcome === 'approved' ? '✓ Approved' : '↺ Sent back for fixing'}</b>
                 <div className="small">
-                  {state.users[i.supervisorId]?.name ?? 'Allyfe supervisor'} · {timeAgo(i.at)} ago
+                  {state.users[i.supervisorId]?.name ?? 'Allyfe supervisor'} · {ago(i.at)}
                 </div>
                 {i.note && <p className="t13 m0 mt6">“{i.note}”</p>}
               </div>
