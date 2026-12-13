@@ -1137,6 +1137,7 @@ function BidRow({ bid: b, job }: { bid: Bid; job: Job }) {
         <div className="small">
           <Stars rating={a.rating} count={a.ratingCount} /> · {dayLabel(b.day)}
           {b.newDay && <span className="tag warn xs" style={{ marginLeft: 6 }}>New day</span>}
+          {b.askedDay && <span className="tag grey xs" style={{ marginLeft: 6 }}>You asked for {dayLabel(b.askedDay)}</span>}
         </div>
         <div className="small">
           {c.billable.length ? `${c.billable.length} material${c.billable.length > 1 ? 's' : ''} · priced by vendors` : 'No materials to buy'}
@@ -1153,6 +1154,8 @@ function BidRow({ bid: b, job }: { bid: Bid; job: Job }) {
 /* ---------------- Bid review (client confirm) ---------------- */
 export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
   const { state, dispatch, go } = useApp();
+  const [asking, setAsking] = useState(false);
+  const [askDay, setAskDay] = useState<string[]>([]);
   const j = state.jobs.find((x) => x.id === jobId);
   const b = j?.bids.find((x) => x.id === bidId);
   if (!j || !b) return <BackBar />;
@@ -1174,9 +1177,40 @@ export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
       </div>
       {b.newDay && (
         <Notice tone="info" icon="i">
-          {af} is busy on the days you picked ({j.preferredDays.map(dayLabel).join(', ')}) and suggests <b>{dayLabel(b.day)}</b> instead. If you accept this quotation, the work is booked for {dayLabel(b.day)}. If that day doesn't suit you, choose another artisan.
+          {af} is busy on the days you picked ({j.preferredDays.map(dayLabel).join(', ')}) and suggests <b>{dayLabel(b.day)}</b> instead. If you accept this quotation, the work is booked for {dayLabel(b.day)}. If that day doesn't suit you, ask {af} for a different day or choose another artisan.
         </Notice>
       )}
+      {j.status === 'open' && b.status === 'pending' &&
+        (b.askedDay ? (
+          <Notice tone="info" icon="i">
+            You asked {af} for <b>{dayLabel(b.askedDay)}</b>. We'll alert you when {af} answers. Accepting the quotation now books <b>{dayLabel(b.day)}</b>.
+          </Notice>
+        ) : !asking ? (
+          <button className="link small mt8" onClick={() => setAsking(true)}>
+            {dayLabel(b.day)} doesn't suit you? Ask for a different day
+          </button>
+        ) : (
+          <div className="card mt12">
+            <b className="t14">Ask {af} for a different day</b>
+            <p className="small m6">{af} can agree, suggest another day, or keep {dayLabel(b.day)}.</p>
+            <Calendar selected={askDay} onChange={setAskDay} max={1} minDay={earliestWorkDay(Date.now())} />
+            <button
+              className="btn primary mt8"
+              disabled={!askDay[0]}
+              onClick={() => {
+                if (dispatch({ type: 'askDay', jobId: j.id, bidId: b.id, day: askDay[0] }, `Sent. We'll alert you when ${af} answers.`)) {
+                  setAsking(false);
+                  setAskDay([]);
+                }
+              }}
+            >
+              {askDay[0] ? `Ask for ${dayLabel(askDay[0])}` : 'Pick a day'}
+            </button>
+            <button className="btn secondary mt8" onClick={() => (setAsking(false), setAskDay([]))}>
+              Cancel
+            </button>
+          </div>
+        ))}
       <h3>Quotation</h3>
       <div className="card">
         <QuoteTable lines={c.billable} covered={c.covered} serviceFee={b.serviceFee} tier={j.tier} />

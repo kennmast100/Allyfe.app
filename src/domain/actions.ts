@@ -95,6 +95,10 @@ export type Action =
   | { type: 'cancelJob'; jobId: string }
   | { type: 'submitBid'; jobId: string; bid: BidDraft }
   | { type: 'acceptBid'; jobId: string; bidId: string }
+  /** The client asks the artisan for a different day on a quotation. */
+  | { type: 'askDay'; jobId: string; bidId: string; day: string }
+  /** The artisan's answer: agree to the client's day, suggest another day, or keep the day in the quotation. */
+  | { type: 'answerDay'; jobId: string; bidId: string; answer: 'agree' | 'other' | 'keep'; day?: string }
   /** `deliveryDays`: how soon the stock is ready for Allyfe to pick up. Vendors no longer charge delivery. */
   | { type: 'submitOffer'; jobId: string; items: OfferItem[]; deliveryFee?: number; deliveryDays: number; note: string }
   | { type: 'withdrawOffer'; jobId: string }
@@ -294,6 +298,13 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     const a = meAs('artisan');
     if (j.artisanId !== a.id) fail('This job is assigned to another artisan.');
     return a;
+  };
+  /** A day suggested after posting: the same 24-hour notice a new job gets, and within three months. */
+  const checkNewDay = (input: unknown): string => {
+    const day = typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input) ? input : fail('Pick a day for the work.');
+    if (day < earliestWorkDay(now)) fail('Suggest a day at least 24 hours from now, so materials can be bought and delivered.');
+    if (day > dayKey(new Date(now + 90 * 24 * 3600_000))) fail('Suggest a day within the next three months.');
+    return day;
   };
   const ownClient = (j: Job) => {
     const c = meAs('client');
@@ -611,12 +622,45 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (b.day < today) fail('That day has passed. Pick another.');
       // Busy on all the client's days: the artisan may suggest another, with the same 24-hour notice a new job gets.
       const newDay = !j.preferredDays.includes(b.day);
-      if (newDay) {
-        if (b.day < earliestWorkDay(now)) fail('Suggest a day at least 24 hours from now, so materials can be bought and delivered.');
-        if (b.day > dayKey(new Date(now + 90 * 24 * 3600_000))) fail('Suggest a day within the next three months.');
-      }
+      if (newDay) checkNewDay(b.day);
       j.bids.push({ id: id('b'), artisanId: a.id, lines, serviceFee: Math.round(b.serviceFee), day: b.day, ...(newDay ? { newDay: true } : {}), message: b.message.trim(), status: 'pending', at: now });
       alert(j.clientId, `${a.name} sent a quotation for “${j.title}”: ${formatNaira(b.serviceFee)} workmanship${lines.length ? ` and ${lines.length} material${lines.length > 1 ? 's' : ''} for market vendors to price` : ''}.${newDay ? ` They are busy on your days and suggest ${b.day} instead.` : ''}`, j.id);
+      break;
+    }
+    case 'askDay': {
+      const j = job(action.jobId);
+      const c = ownClient(j);
+      expect(j, 'open');
+      const b = j.bids.find((x) => x.id === action.bidId) || fail('That bid was withdrawn.');
+      if (b.status !== 'pending') fail('That bid is no longer available.');
+      const day = checkNewDay(action.day);
+      if (day === b.day) fail(`${first(b.artisanId)} already offers that day.`);
+      b.askedDay = day;
+      alert(b.artisanId, `${c.name} asks if you can do “${j.title}” on ${day} instead of ${b.day}. Agree, suggest another day, or keep yours.`, j.id);
+      break;
+    }
+    case 'answerDay': {
+      const a = meAs('artisan');
+      const j = job(action.jobId);
+      expect(j, 'open');
+      const b = j.bids.find((x) => x.id === action.bidId && x.artisanId === a.id) || fail('That bid was withdrawn.');
+      if (b.status !== 'pending') fail('That bid is no longer available.');
+      const asked = b.askedDay || fail('The client is not asking for another day.');
+      if (action.answer === 'agree') {
+        if (asked < earliestWorkDay(now)) fail('That day is now less than 24 hours away. Suggest another day.');
+        b.day = asked;
+        delete b.newDay;
+        alert(j.clientId, `${a.name} can do “${j.title}” on ${asked}. Accept the quotation to book it.`, j.id);
+      } else if (action.answer === 'other') {
+        const day = checkNewDay(action.day);
+        b.day = day;
+        if (j.preferredDays.includes(day)) delete b.newDay;
+        else b.newDay = true;
+        alert(j.clientId, `${a.name} can't do ${asked} for “${j.title}” and suggests ${day} instead.`, j.id);
+      } else if (action.answer === 'keep') {
+        alert(j.clientId, `${a.name} can't do ${asked} for “${j.title}” and keeps ${b.day}. Accept the quotation or choose another artisan.`, j.id);
+      } else fail('Bad request.');
+      delete b.askedDay;
       break;
     }
     case 'acceptBid': {
@@ -626,6 +670,8 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const b = j.bids.find((x) => x.id === action.bidId) || fail('That bid was withdrawn.');
       if (b.status !== 'pending') fail('That bid is no longer available.');
       if (b.day < today) fail('The day in this bid has passed. Ask for a new bid.');
+      // Accepting books the day in the quotation; any day the client asked for and got no answer to is dropped.
+      delete b.askedDay;
       const charge = bidCharge(j, b);
       if (charge.due > 0) pay(c.id, charge.due, `Paid into Allyfe · ${j.title}`);
       if (charge.due < 0) credit(c.id, -charge.due, `Difference returned · ${j.title}`, j.id);

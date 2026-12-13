@@ -173,6 +173,43 @@ describe('bidding', () => {
     const t = as(again.s, 'a-ibrahim', { type: 'submitBid', jobId: again.job.id, bid: bid() });
     expect(t.jobs[0].bids[0].newDay).toBeUndefined();
   });
+  it('lets the client ask for a different day, and the artisan agree, suggest another or keep theirs', () => {
+    let { s, job } = posted();
+    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid() });
+    const bidId = s.jobs[0].bids[0].id;
+    const B = (st: AppState) => J(st, job.id).bids[0];
+    expect(() => as(s, 'a-ibrahim', { type: 'askDay', jobId: job.id, bidId, day: '2026-11-06' })).toThrow(/clients/);
+    expect(() => as(s, 'c-kenneth', { type: 'askDay', jobId: job.id, bidId, day: WED })).toThrow(/already offers/);
+    expect(() => as(s, 'c-kenneth', { type: 'askDay', jobId: job.id, bidId, day: '2026-11-02' })).toThrow(/24 hours/);
+    expect(() => as(s, 'a-ibrahim', { type: 'answerDay', jobId: job.id, bidId, answer: 'agree' })).toThrow(/not asking/);
+
+    // Agree: the quotation now offers the client's day.
+    s = as(s, 'c-kenneth', { type: 'askDay', jobId: job.id, bidId, day: '2026-11-06' });
+    expect(B(s).askedDay).toBe('2026-11-06');
+    expect(s.alerts['a-ibrahim'][0].text).toMatch(/asks if you can do .* on 2026-11-06 instead of 2026-11-04/);
+    expect(() => as(s, 'a-chidi', { type: 'answerDay', jobId: job.id, bidId, answer: 'agree' })).toThrow();
+    const agreed = as(s, 'a-ibrahim', { type: 'answerDay', jobId: job.id, bidId, answer: 'agree' });
+    expect(B(agreed)).toMatchObject({ day: '2026-11-06' });
+    expect(B(agreed).askedDay).toBeUndefined();
+    expect(B(agreed).newDay).toBeUndefined();
+    expect(agreed.alerts['c-kenneth'][0].text).toMatch(/can do .* on 2026-11-06\. Accept the quotation/);
+
+    // Another day: marked as a new day from the artisan.
+    expect(() => as(s, 'a-ibrahim', { type: 'answerDay', jobId: job.id, bidId, answer: 'other' })).toThrow(/Pick a day/);
+    const other = as(s, 'a-ibrahim', { type: 'answerDay', jobId: job.id, bidId, answer: 'other', day: '2026-11-09' });
+    expect(B(other)).toMatchObject({ day: '2026-11-09', newDay: true });
+    expect(other.alerts['c-kenneth'][0].text).toMatch(/can't do 2026-11-06 .* suggests 2026-11-09/);
+
+    // Keep: the quotation's day stays.
+    const kept = as(s, 'a-ibrahim', { type: 'answerDay', jobId: job.id, bidId, answer: 'keep' });
+    expect(B(kept).day).toBe(WED);
+    expect(B(kept).askedDay).toBeUndefined();
+
+    // Accepting while a request is unanswered books the quotation's day.
+    const booked = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId });
+    expect(J(booked, job.id).scheduledDay).toBe(WED);
+    expect(B(booked).askedDay).toBeUndefined();
+  });
   it('blocks unverified artisans', () => {
     const { s, job } = posted({ category: 'Electrician', title: 'Sockets' });
     expect(() => as(s, 'a-grace', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [] }) })).toThrow(/verification/);

@@ -134,6 +134,8 @@ export type Bid = {
   day: string;
   /** The artisan is busy on all the client's days and suggests `day` instead. Accepting the bid books that day. */
   newDay?: boolean;
+  /** The client asks for this day instead. The artisan agrees, suggests another day, or keeps theirs. */
+  askedDay?: string;
   message: string;
   status: BidStatus;
   at: number;

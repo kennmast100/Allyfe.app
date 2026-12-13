@@ -21,7 +21,7 @@ import {
   autoReleaseAt,
   earliestWorkDay,
 } from '../domain/rules';
-import type { Artisan, Job, QuoteLine } from '../domain/types';
+import type { Artisan, Bid, Job, QuoteLine } from '../domain/types';
 import { useApp } from '../store/store';
 import { History, JobDetails, JobHeader, QuoteTable, SplitBox } from './client';
 import { SupplyPanel } from './supply';
@@ -268,7 +268,7 @@ export function ArtisanJobs({ tab = 'new' }: { tab?: 'new' | 'bids' | 'mine' }) 
                   <div className="small">
                     Your workmanship {formatNaira(b.serviceFee)} · {timeAgo(b.at)}
                   </div>
-                  <span className={'tag mt6 ' + (waiting ? 'blue' : 'grey')}>{waiting ? 'Waiting for client' : j.status === 'cancelled' ? 'Job cancelled' : 'Client chose someone else'}</span>
+                  <span className={'tag mt6 ' + (waiting && b.askedDay ? 'warn' : waiting ? 'blue' : 'grey')}>{waiting && b.askedDay ? `Client asks for ${dayLabel(b.askedDay)}` : waiting ? 'Waiting for client' : j.status === 'cancelled' ? 'Job cancelled' : 'Client chose someone else'}</span>
                 </div>
               </button>
             );
@@ -321,8 +321,8 @@ export function ArtisanJob({ job: j }: { job: Job }) {
           </Notice>
         )}
         {myBid?.status === 'pending' ? (
-          <button className="btn secondary mt14" onClick={() => go({ name: 'applied', jobId: j.id })}>
-            View your bid
+          <button className={'btn mt14 ' + (myBid.askedDay ? 'primary' : 'secondary')} onClick={() => go({ name: 'applied', jobId: j.id })}>
+            {myBid.askedDay ? `${cf} asks for ${dayLabel(myBid.askedDay)}: answer` : 'View your bid'}
           </button>
         ) : j.status !== 'open' ? (
           <Notice>This job is no longer taking bids.</Notice>
@@ -691,6 +691,7 @@ export function Applied({ jobId }: { jobId: string }) {
   if (!j || !b) return <BackBar />;
   const client = state.users[j.clientId];
   const accepted = j.artisanId === user!.id;
+  if (b.askedDay && b.status === 'pending' && j.status === 'open') return <AnswerDay job={j} bid={b} />;
   return (
     <div className="success">
       <span className={'success-ic' + (b.status === 'declined' ? ' grey' : '')}>
@@ -723,6 +724,57 @@ export function Applied({ jobId }: { jobId: string }) {
         Back to home
       </button>
     </div>
+  );
+}
+
+/** The client asked for a different day: agree, suggest another, or keep the quotation's day. */
+function AnswerDay({ job: j, bid: b }: { job: Job; bid: Bid }) {
+  const { state, dispatch } = useApp();
+  const [other, setOther] = useState(false);
+  const [day, setDay] = useState<string[]>([]);
+  const cf = firstName(state.users[j.clientId]?.name ?? 'The client');
+  const asked = b.askedDay!;
+  const answer = (a: 'agree' | 'other' | 'keep', d?: string) =>
+    dispatch({ type: 'answerDay', jobId: j.id, bidId: b.id, answer: a, day: d }, `Sent to ${cf}.`);
+  return (
+    <>
+      <BackBar label="Jobs" />
+      <h2>{cf} asks for another day</h2>
+      <p className="sub">{j.title}</p>
+      <div className="card">
+        <div className="small">
+          Your quotation: <b className="ink">{dayLabel(b.day)}</b>
+        </div>
+        <div className="small mt6">
+          {cf} asks for: <b className="ink">{dayLabel(asked)}</b>
+        </div>
+      </div>
+      {!other ? (
+        <>
+          <button className="btn primary mt14" onClick={() => answer('agree')}>
+            I can come on {dayLabel(asked)}
+          </button>
+          <button className="btn secondary mt8" onClick={() => setOther(true)}>
+            Suggest another day
+          </button>
+          <button className="btn secondary mt8" onClick={() => answer('keep')}>
+            Keep {dayLabel(b.day)}
+          </button>
+          <p className="small center mt8">{cf} can still accept your quotation or choose another artisan.</p>
+        </>
+      ) : (
+        <>
+          <label className="f">Pick the day you can come</label>
+          <Calendar selected={day} onChange={setDay} max={1} minDay={earliestWorkDay(Date.now())} />
+          <button className="btn primary mt14" disabled={!day[0]} onClick={() => answer('other', day[0])}>
+            {day[0] ? `Suggest ${dayLabel(day[0])}` : 'Pick a day'}
+          </button>
+          <button className="btn secondary mt8" onClick={() => (setOther(false), setDay([]))}>
+            Back
+          </button>
+        </>
+      )}
+    </>
   );
 }
 
