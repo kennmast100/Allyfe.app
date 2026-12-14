@@ -6,12 +6,19 @@ Plain static files: `index.html`, `privacy.html`, `style.css`, `allyfe-mark.svg`
 Apple's D-U-N-S check and the app stores need a live website on the company's own domain,
 and the stores need the privacy policy URL (`https://<domain>/privacy.html`).
 
-## Put it online
+## Where it is hosted
 
-Any static host works. The simplest free option is Cloudflare Pages or Netlify:
+On Railway, by the same server as the app (no extra service). `server/index.ts` serves this folder:
 
-1. Create a project and upload this `website` folder (or connect the GitHub repo with `website` as the root folder and no build command).
-2. Add the custom domain (for example `allyfe.app` and `www.allyfe.app`) and follow the host's DNS steps.
-3. Keep the app itself on its own subdomain later (for example `app.allyfe.app`).
+- on every domain listed in the `WEBSITE_HOSTS` variable (for example `allyfe.app,www.allyfe.app`): `/` is the home page, `/privacy` the privacy policy;
+- under `/website/` on any domain, so it can be previewed on staging: https://allyfeapp-staging.up.railway.app/website/.
+
+The app itself stays on its own domain, for example `app.allyfe.app`.
+
+## Connecting the domain (production service in Railway)
+
+1. Settings → Networking → Custom domain: add `allyfe.app`, `www.allyfe.app` and `app.allyfe.app`.
+2. At the domain registrar, add the DNS records Railway shows for each (CNAME; for the bare `allyfe.app` use the registrar's ALIAS/flattened CNAME, or point it at Cloudflare DNS, which supports this).
+3. Variables: set `WEBSITE_HOSTS=allyfe.app,www.allyfe.app` and redeploy.
 
 If the domain is not `allyfe.app`, change `hello@allyfe.app` in both pages.

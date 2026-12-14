@@ -18,6 +18,10 @@ import type { BankDetails } from '../src/domain/types';
 const PORT = Number(process.env.PORT) || 3000;
 const APP_ENV = process.env.APP_ENV || 'local';
 const DIST = resolve(process.env.STATIC_DIR || 'dist');
+// The public company website (website/ in the repo). Served on the domains listed in WEBSITE_HOSTS
+// (e.g. "allyfe.app,www.allyfe.app"), and under /website/ on any domain so it can be previewed on staging.
+const WEBSITE = resolve(process.env.WEBSITE_DIR || 'website');
+const WEBSITE_HOSTS = new Set((process.env.WEBSITE_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
 const MAX_BODY = 10 * 1024 * 1024; // photos travel as data URLs until the server moves them to R2
 
 const MIME: Record<string, string> = {
@@ -118,13 +122,20 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
-async function serveStatic(pathname: string, res: ServerResponse) {
+const isFile = (file: string) => stat(file).then((s) => s.isFile(), () => false);
+
+async function serveStatic(pathname: string, res: ServerResponse, root = DIST) {
   const safe = normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '');
-  let file = join(DIST, safe);
-  if (!file.startsWith(DIST + sep)) return send(res, 404, { error: 'Not found' });
-  try {
-    if (!(await stat(file)).isFile()) throw new Error('dir');
-  } catch {
+  let file = join(root, safe);
+  if (!file.startsWith(root + sep) && file !== root) return send(res, 404, { error: 'Not found' });
+  if (root === WEBSITE) {
+    // Plain pages: "/" is index.html, and "/privacy" works as well as "/privacy.html".
+    if (!(await isFile(file))) file = (await isFile(file + '.html')) ? file + '.html' : join(file, 'index.html');
+    if (!(await isFile(file))) {
+      res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end('<!doctype html><title>Not found</title><p style="font-family:sans-serif">Page not found. <a href="/">Go to the Allyfe home page</a>.</p>');
+    }
+  } else if (!(await isFile(file))) {
     file = join(DIST, 'index.html'); // single-page app: unknown paths load the app
   }
   const ext = extname(file);
@@ -258,6 +269,13 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Method not allowed' });
+    const host = String(req.headers.host ?? '').split(':')[0].toLowerCase();
+    if (WEBSITE_HOSTS.has(host)) return await serveStatic(url.pathname, res, WEBSITE);
+    if (url.pathname === '/website') {
+      res.writeHead(301, { location: '/website/' });
+      return res.end();
+    }
+    if (url.pathname.startsWith('/website/')) return await serveStatic(url.pathname.slice('/website'.length), res, WEBSITE);
     return await serveStatic(url.pathname, res);
   } catch (e) {
     console.error(e);
