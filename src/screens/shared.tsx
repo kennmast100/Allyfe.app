@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { COMPANY, COMPANY_LINE } from '../company';
 import { Avatar, Icon, Logo } from '../components/art';
 import { BackBar, Empty, Lightbox, MediaInput, Notice, TopBar, timeAgo } from '../components/ui';
 import { BANKS, formatNaira, paidOut } from '../domain/rules';
@@ -165,6 +166,7 @@ export function Wallet() {
           ) : (
             <Empty title="No payments yet">Payments will show here.</Empty>
           )}
+          <p className="small center mt14">Payments are received and held by {COMPANY_LINE}.</p>
         </>
       )}
     </>
@@ -360,6 +362,8 @@ export function Me() {
         <Logo size={18} />
         <br />
         Skilled People • Real Work • Brighter Lives
+        <br />
+        {COMPANY_LINE}
       </p>
     </>
   );
@@ -376,6 +380,9 @@ export function Terms({ onBack, onAgree }: { onBack?: () => void; onAgree?: () =
       <BackBar label={onBack ? 'Back to your job' : 'Back'} onBack={onBack} />
       <h2>Terms & conditions</h2>
       <p className="sub">The rules that keep Allyfe fair for clients, artisans and vendors. Summary for this test version; the full legal text follows before launch.</p>
+      <p className="small">
+        These terms are an agreement between you and <b>{COMPANY.name}</b> (RC {COMPANY.rc}), a company registered in Nigeria under the Companies and Allied Matters Act 2020, which operates Allyfe.
+      </p>
       <div className="terms">
         <h4>1. Posting a job</h4>
         <p>Describe the job truthfully and in detail, with clear photos. Blurry photos are not accepted. Videos can be at most 20 seconds. Work can be booked no sooner than 24 hours after posting, so a vendor has time to buy and deliver materials.</p>
@@ -407,6 +414,10 @@ export function Terms({ onBack, onAgree }: { onBack?: () => void; onAgree?: () =
         <p>After the job you answer two questions: how well the work was done, and the artisan’s attitude. Each answer is scored 1 to 5; the job’s rating is the average of the two. You also rate how smoothly your Allyfe representative handled the materials; this counts toward their appraisal.</p>
         <h4>10. Location</h4>
         <p>Jobs are only sent to artisans and vendors in the same city as the client.</p>
+        <h4>11. Who we are</h4>
+        <p>
+          Allyfe is operated by {COMPANY.name}, registered with the Corporate Affairs Commission of Nigeria, RC {COMPANY.rc}. Questions or complaints: use Help & complaints in the app.
+        </p>
       </div>
       {onAgree && (
         <button className="btn primary mt16" onClick={onAgree}>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { COMPANY_LINE } from '../company';
 import { Avatar, CategoryIcon, Icon, MARK_SVG, Picture } from '../components/art';
 import { MediaInput, Notice } from '../components/ui';
 import type { SignupProfile } from '../domain/actions';
@@ -58,6 +59,7 @@ function Welcome({ onSignin, onSignup }: { onSignin: () => void; onSignup: () =>
       <button className="btn secondary mt8" onClick={onSignin}>
         I already have an account
       </button>
+      <p className="small center mt16">{COMPANY_LINE}</p>
       {env !== 'production' && (
         <>
           <button className="link small mt16 center-block" onClick={() => setShowDemo(!showDemo)}>
