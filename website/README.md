@@ -21,4 +21,4 @@ The app itself stays on its own domain, for example `app.allyfe.app`.
 2. At the domain registrar, add the DNS records Railway shows for each (CNAME; for the bare `allyfe.app` use the registrar's ALIAS/flattened CNAME, or point it at Cloudflare DNS, which supports this).
 3. Variables: set `WEBSITE_HOSTS=allyfe.app,www.allyfe.app` and redeploy.
 
-If the domain is not `allyfe.app`, change `hello@allyfe.app` in both pages.
+If the domain is not `allyfe.app`, change `admin@allyfe.app` in both pages.
