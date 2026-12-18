@@ -22,6 +22,27 @@ describe('what each person can see', () => {
     expect(v.jobs.every((j) => j.status === 'completed' && j.addr === '')).toBe(true); // review stubs only
   });
 
+  it('clients only appear to people who deal with them or see them in a post, comment, like or review', () => {
+    const inPublic = new Set<string>();
+    for (const p of s.posts) [p.authorId, ...p.likes, ...p.comments.map((c) => c.authorId)].forEach((id) => inPublic.add(id));
+    for (const j of s.jobs) if (j.status === 'completed' && j.rating) inPublic.add(j.clientId);
+    const clients = Object.values(s.users).filter((u) => u.role === 'client');
+    const v = viewFor(s, null);
+    for (const c of clients) expect(!!v.users[c.id]).toBe(inPublic.has(c.id));
+    // A new client who hasn't posted or hired anyone stays invisible to everyone but themselves and admins.
+    const s2 = reduce({ ...s, sessionUserId: null }, { type: 'registerUser', phone: '+2348159990001', profile: { role: 'client', name: 'Quiet Person', city: 'Port Harcourt', area: 'GRA' } }, (clock += 1000), 'newclient1');
+    const quiet = s2.sessionUserId!;
+    expect(viewFor(s2, null).users[quiet]).toBeUndefined();
+    expect(viewFor(s2, 'v-oilmill').users[quiet]).toBeUndefined();
+    expect(viewFor(s2, quiet).users[quiet]).toBeTruthy();
+    // An artisan sees the clients of jobs they're on even if those clients never posted.
+    const job = s.jobs.find((j) => j.artisanId);
+    if (job) expect(viewFor(s, job.artisanId!).users[job.clientId]).toBeTruthy();
+    // Admins see every client.
+    const admin = Object.values(s.users).find((u) => u.role === 'admin');
+    if (admin) expect(clients.every((c) => viewFor(s, admin.id).users[c.id])).toBe(true);
+  });
+
   it("never sends anyone else's bank details, verification documents, wallet or alerts", () => {
     const v = viewFor(s, 'c-kenneth');
     expect(Object.keys(v.wallets).every((k) => k === 'c-kenneth')).toBe(true);

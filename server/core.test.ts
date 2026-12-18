@@ -19,6 +19,23 @@ const post: Action = {
 };
 
 describe('server core', () => {
+  it('keeps nothing when the save fails, so the server and the database never disagree', async () => {
+    const mem = memoryStorage();
+    let broken = false;
+    const storage = { load: mem.load, save: async (...a: Parameters<typeof mem.save>) => (broken ? Promise.reject(new Error('db down')) : mem.save(...a)) };
+    const core = await createCore(storage, { seed: fixtureState });
+    const before = core.snapshot();
+    broken = true;
+    const r = await core.apply({ userId: 'c-kenneth', action: post, now: Date.now(), nonce: 'fail00001' });
+    expect(r.ok).toBe(false);
+    expect(core.snapshot().rev).toBe(before.rev);
+    expect(core.snapshot().state.jobs.length).toBe(before.state.jobs.length);
+    broken = false;
+    const ok = await core.apply({ userId: 'c-kenneth', action: post, now: Date.now(), nonce: 'fail00002' });
+    expect(ok.ok).toBe(true);
+    expect((await mem.load())!.rev).toBe(before.rev + 1);
+  });
+
   it('produces the same ids as the phone did for the same action', async () => {
     const core = await createCore(memoryStorage(), { seed: fixtureState });
     const now = Date.now();

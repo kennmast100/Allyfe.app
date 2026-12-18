@@ -164,8 +164,26 @@ export function viewFor(state: AppState, userId: string | null): AppState {
     if (j.status === 'completed' && j.rating) jobs.push(reviewStub(j));
   }
 
+  // Clients are private people: others only get the clients they deal with or who appear in something they can see
+  // (a job, a post, a comment, a like, a review, a support chat). Admins see everyone; pros and vendors are public.
+  const tickets = me ? (state.tickets ?? []).filter((t) => me.role === 'admin' || t.userId === me.id) : [];
+  const payouts = me ? (state.payouts ?? []).filter((p) => me.role === 'admin' || p.userId === me.id) : [];
+  const seen = new Set<string>([...phoneOk]);
+  for (const j of jobs) {
+    seen.add(j.clientId);
+    for (const m of j.supply?.messages ?? []) seen.add(m.from);
+  }
+  for (const p of state.posts) {
+    seen.add(p.authorId);
+    p.likes.forEach((id) => seen.add(id));
+    p.comments.forEach((c) => seen.add(c.authorId));
+  }
+  tickets.forEach((t) => seen.add(t.userId));
+  payouts.forEach((p) => seen.add(p.userId));
+
   const users: AppState['users'] = {};
   for (const raw of Object.values(state.users)) {
+    if (raw.role === 'client' && raw.id !== me?.id && me?.role !== 'admin' && !seen.has(raw.id)) continue;
     // Where someone is paid is private: admins see the confirmed account name (to sort out failed payouts), nobody else sees anything.
     const u = raw.id === me?.id || !raw.payoutTo ? raw : ({ ...raw, payoutTo: me?.role === 'admin' ? { recipient: '', accountName: raw.payoutTo.accountName } : undefined } as typeof raw);
     if (u.id === me?.id) {
@@ -194,9 +212,9 @@ export function viewFor(state: AppState, userId: string | null): AppState {
     favourites: own(state.favourites),
     saved: own(state.saved ?? {}),
     // Support chats: your own; Allyfe admins see every one.
-    tickets: me ? (state.tickets ?? []).filter((t) => me.role === 'admin' || t.userId === me.id) : [],
+    tickets,
     // Payouts and refunds: your own; admins see all, to retry failed ones.
-    payouts: me ? (state.payouts ?? []).filter((p) => me.role === 'admin' || p.userId === me.id) : [],
+    payouts,
     // Payments as Paystack records them (with the action each pays for) stay on the server; admins see them for support.
     charges: me?.role === 'admin' ? state.charges ?? [] : undefined,
   };

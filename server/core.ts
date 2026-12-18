@@ -5,7 +5,8 @@ import type { AppState } from '../src/domain/types';
 /** Where the shared state lives: Postgres on Railway, a JSON file locally. */
 export interface Storage {
   load(): Promise<{ state: AppState; rev: number } | null>;
-  save(state: AppState, rev: number): Promise<void>;
+  /** `prev` is the state last saved, so storage can write only what changed. */
+  save(state: AppState, rev: number, prev?: AppState): Promise<void>;
 }
 
 export type ActionRequest = { userId: string; action: Action; now: number; nonce: string };
@@ -22,6 +23,13 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
   let queue: Promise<unknown> = Promise.resolve();
 
   const snapshot = () => ({ rev, state });
+
+  /** Saves first, then makes the change live: if the save fails, nothing changes and the caller gets an error. */
+  async function commit(next: AppState) {
+    await storage.save(next, rev + 1, state);
+    state = next;
+    rev += 1;
+  }
 
   function apply(req: ActionRequest): Promise<ActionResult> {
     const run = async (): Promise<ActionResult> => {
@@ -40,9 +48,7 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
         const next = reduce({ ...state, sessionUserId: isReset ? null : req.userId }, req.action, now, req.nonce);
         next.sessionUserId = null;
         // Payouts the action created, and anything else now due, are handled straight away.
-        state = systemTick(next, now, { simulatePayouts: opts.simulatePayouts ?? true }) ?? next;
-        rev += 1;
-        await storage.save(state, rev);
+        await commit(systemTick(next, now, { simulatePayouts: opts.simulatePayouts ?? true }) ?? next);
         return { ok: true, rev, state };
       } catch (e) {
         if (e instanceof DomainError) return fail(422, e.message);
@@ -62,9 +68,7 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
         const next = reduce({ ...state, sessionUserId: null }, { type: 'registerUser', phone, profile }, Date.now(), nonce);
         const userId = next.sessionUserId!;
         next.sessionUserId = null;
-        state = next;
-        rev += 1;
-        await storage.save(state, rev);
+        await commit(next);
         return { ok: true as const, rev, state, userId };
       } catch (e) {
         if (e instanceof DomainError) return { ok: false as const, status: 422, error: e.message, rev, state };
@@ -83,9 +87,7 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
       try {
         const next = systemTick(state, now, { simulatePayouts: opts.simulatePayouts ?? true });
         if (!next) return false;
-        state = next;
-        rev += 1;
-        await storage.save(state, rev);
+        await commit(next);
         return true;
       } catch (e) {
         console.error('system tick failed', e);
@@ -103,9 +105,7 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
       const draft = structuredClone(state);
       const out = fn(draft);
       if (out === null) return false;
-      state = out ?? draft;
-      rev += 1;
-      await storage.save(state, rev);
+      await commit(out ?? draft);
       return true;
     };
     const p = queue.then(run, run);
@@ -119,9 +119,7 @@ export async function createCore(storage: Storage, opts: { allowDemoActions?: bo
       try {
         const next = reduce({ ...state, sessionUserId: SYSTEM_USER }, action, now, 'sys' + now.toString(36) + rev.toString(36));
         next.sessionUserId = null;
-        state = next;
-        rev += 1;
-        await storage.save(state, rev);
+        await commit(next);
         return { ok: true, rev, state };
       } catch (e) {
         if (e instanceof DomainError) return { ok: false, status: 422, error: e.message, rev, state };
