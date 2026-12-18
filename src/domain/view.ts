@@ -196,9 +196,12 @@ export function viewFor(state: AppState, userId: string | null, alwaysShow: read
     const phone = phoneOk.has(u.id) || staffView ? u.phone : '';
     if (u.role === 'rep' || u.role === 'supervisor') users[u.id] = { ...u, phone, bank: '', formerArtisan: u.formerArtisan && publicArtisan(u.formerArtisan) };
     else if (u.role === 'client' || u.role === 'admin') users[u.id] = { ...u, phone, bank: '' };
-    else if (u.role === 'artisan')
-      users[u.id] = { ...u, phone, bank: '', verification: { status: u.verification.status, files: {} }, apprentices: u.apprentices.map((a) => ({ ...a, phone: '' })), mentors: mentorsOf(state, u) };
-    else users[u.id] = { ...u, phone, bank: '', verification: { status: u.verification.status, files: {} } };
+    else {
+      // Verification photos (IDs, selfies) are only for the person and Allyfe admins, who review them.
+      const verification = me?.role === 'admin' ? u.verification : { status: u.verification.status, files: {} };
+      if (u.role === 'artisan') users[u.id] = { ...u, phone: me?.role === 'admin' ? u.phone : phone, bank: '', verification, apprentices: u.apprentices.map((a) => ({ ...a, phone: '' })), mentors: mentorsOf(state, u) };
+      else users[u.id] = { ...u, phone: me?.role === 'admin' ? u.phone : phone, bank: '', verification };
+    }
   }
 
   const own = <T,>(rec: Record<string, T>): Record<string, T> => (me && rec[me.id] !== undefined ? { [me.id]: rec[me.id] } : {});

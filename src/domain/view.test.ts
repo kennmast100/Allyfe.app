@@ -3,7 +3,7 @@ import { reduce, type Action } from './actions';
 import { fixtureState } from './fixtures';
 import { supplyNeed } from './rules';
 import { viewFor } from './view';
-import type { AppState, Artisan } from './types';
+import type { AppState, Artisan, Vendor } from './types';
 
 const T0 = new Date(2026, 10, 2, 9, 0, 0).getTime();
 let clock = T0;
@@ -170,5 +170,14 @@ describe('admin view', () => {
     expect(v.users['a-joy'].phone).not.toBe('');
     expect(v.users['c-kenneth'].phone).toBe('');
     expect(Object.keys(v.wallets)).toEqual(['allyfe-admin'].filter((id) => id in st.wallets));
+  });
+
+  it('shows verification photos to admins and to nobody else', () => {
+    const st = fixtureState(Date.now());
+    expect(Object.keys((viewFor(st, 'allyfe-admin').users['a-grace'] as Artisan).verification.files)).toEqual(['id', 'selfie']);
+    expect((viewFor(st, 'allyfe-admin').users['v-mile3'] as Vendor).verification.files).not.toEqual({});
+    expect((viewFor(st, 'c-kenneth').users['a-grace'] as Artisan).verification.files).toEqual({});
+    expect((viewFor(st, 'a-joy').users['v-mile3'] as Vendor).verification.files).toEqual({});
+    expect((viewFor(st, 'a-grace').users['a-grace'] as Artisan).verification.files).toHaveProperty('id');
   });
 });

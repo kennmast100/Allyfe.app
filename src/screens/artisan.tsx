@@ -92,11 +92,11 @@ export function ArtisanHome() {
             <Icon name="user" size={24} />
           </span>
           <span>
-            <b>{v.status === 'review' ? 'Profile in review' : 'Complete your verification'}</b>
+            <b>{v.status === 'review' ? 'Profile in review' : v.review?.outcome === 'rejected' ? 'Allyfe sent your photos back' : 'Complete your verification'}</b>
             <span className="bar">
               <i style={{ width: pct + '%' }} />
             </span>
-            <small>{v.status === 'review' ? 'Allyfe is checking your photos' : 'Only verified artisans can bid'} · {pct}%</small>
+            <small>{v.status === 'review' ? 'Allyfe is checking your photos' : v.review?.outcome === 'rejected' ? 'Tap to see what to fix' : 'Only verified artisans can bid'} · {pct}%</small>
           </span>
           <span className="go">
             <Icon name="chev" size={14} />
@@ -900,9 +900,16 @@ export function Verify() {
             ? 'Only verified vendors receive materials requests. Upload clear pictures of each document.'
             : ''}
       </p>
+      {v.status !== 'verified' && v.status !== 'review' && v.review?.outcome === 'rejected' && (
+        <Notice icon="!">
+          Allyfe could not verify you yet: “{v.review.note}”
+          {v.review.redo?.length ? ' Add the photos marked “Take again”, then submit again.' : ' Fix this, then submit again.'}
+        </Notice>
+      )}
       <div className="uploads">
         {items.map((it) => {
           const f = v.files[it.key];
+          const again = !f && v.status !== 'review' && v.review?.outcome === 'rejected' && v.review.redo?.includes(it.key);
           const thumb = f ? <Picture src={f} /> : <span>+</span>;
           return (
             <div className="card up" key={it.key}>
@@ -917,7 +924,7 @@ export function Verify() {
                 <b>{it.title}</b>
                 <div className="small">{it.hint}</div>
               </div>
-              <span className={'tag ' + (f ? 'good' : 'grey')}>{f ? (v.status === 'verified' ? 'Approved' : 'Added') : 'Needed'}</span>
+              <span className={'tag ' + (f ? 'good' : again ? 'bad' : 'grey')}>{f ? (v.status === 'verified' ? 'Approved' : 'Added') : again ? 'Take again' : 'Needed'}</span>
             </div>
           );
         })}
@@ -929,7 +936,7 @@ export function Verify() {
       ) : v.status === 'review' ? (
         <>
           <Notice tone="info" icon="i">
-            Submitted. Allyfe is checking your photos.
+            Submitted. An Allyfe admin is checking your photos, usually within 24 hours. You'll get an alert when it's done.
           </Notice>
           <SimButton onClick={() => dispatch({ type: 'approveVerification', userId: user.id }, 'Approved. You are verified.')}>Allyfe approves</SimButton>
         </>

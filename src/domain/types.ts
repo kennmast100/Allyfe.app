@@ -38,7 +38,14 @@ export type AvatarSpec = {
 export type ImageRef = string;
 
 export type VerificationStatus = 'none' | 'partial' | 'review' | 'verified';
-export type Verification = { status: VerificationStatus; files: Record<string, ImageRef> };
+export type Verification = {
+  status: VerificationStatus;
+  files: Record<string, ImageRef>;
+  /** When the documents were last sent for review. */
+  submittedAt?: number;
+  /** The last review, by an Allyfe admin. `redo`: the photos they asked to be taken again. */
+  review?: { outcome: 'approved' | 'rejected'; note: string; by: string; at: number; redo?: string[] };
+};
 
 export type BaseUser = {
   id: string;

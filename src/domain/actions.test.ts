@@ -1171,3 +1171,48 @@ describe('community feed', () => {
     expect(s.saved?.['c-kenneth']).toEqual([]);
   });
 });
+
+describe('admin verification review', () => {
+  const ready = () => {
+    let s = fixtureState(T0);
+    s = as(s, 'a-grace', { type: 'addVerificationFile', key: 'w1', image: 'cabinet' }, { type: 'addVerificationFile', key: 'w2', image: 'room' }, { type: 'addVerificationFile', key: 'w3', image: 'ceiling' }, { type: 'submitVerification' });
+    return s;
+  };
+  const grace = (s: AppState) => s.users['a-grace'] as Artisan;
+
+  it('tells admins when photos are sent, and only an admin can approve', () => {
+    let s = ready();
+    expect(grace(s).verification.status).toBe('review');
+    expect(grace(s).verification.submittedAt).toBeGreaterThan(0);
+    expect(s.alerts['allyfe-admin'][0].text).toMatch(/Grace Nwosu .*sent verification photos/);
+    expect(() => as(s, 'a-grace', { type: 'reviewVerification', userId: 'a-grace', approve: true, note: '' })).toThrow(DomainError);
+    expect(() => as(s, 'c-kenneth', { type: 'reviewVerification', userId: 'a-grace', approve: true, note: '' })).toThrow(DomainError);
+    s = as(s, 'allyfe-admin', { type: 'reviewVerification', userId: 'a-grace', approve: true, note: '' });
+    expect(grace(s).verification.status).toBe('verified');
+    expect(grace(s).verification.review).toMatchObject({ outcome: 'approved' });
+    expect(s.alerts['a-grace'][0].text).toMatch(/You are verified/);
+    expect(() => as(s, 'allyfe-admin', { type: 'reviewVerification', userId: 'a-grace', approve: true, note: '' })).toThrow(/already verified/);
+  });
+
+  it('sends photos back with a reason, clears the ones to retake, and takes them again', () => {
+    let s = ready();
+    expect(() => as(s, 'allyfe-admin', { type: 'reviewVerification', userId: 'a-grace', approve: false, note: 'blurry' })).toThrow(/at least 10/);
+    s = as(s, 'allyfe-admin', { type: 'reviewVerification', userId: 'a-grace', approve: false, note: 'The ID photo is too blurry to read.', redo: ['id', 'nope'] });
+    const v = grace(s).verification;
+    expect(v.status).toBe('partial');
+    expect(v.files.id).toBeUndefined();
+    expect(v.files.selfie).toBe('room');
+    expect(v.review).toMatchObject({ outcome: 'rejected', redo: ['id'], note: 'The ID photo is too blurry to read.' });
+    expect(s.alerts['a-grace'][0].text).toMatch(/too blurry.*Government ID/);
+    expect(() => as(s, 'a-grace', { type: 'submitVerification' })).toThrow(/every photo/);
+    s = as(s, 'a-grace', { type: 'addVerificationFile', key: 'id', image: 'room' }, { type: 'submitVerification' });
+    expect(grace(s).verification.status).toBe('review');
+    expect(s.alerts['allyfe-admin'][0].text).toMatch(/sent their verification photos again/);
+  });
+
+  it('can only review artisans and vendors who have sent their photos', () => {
+    const s = fixtureState(T0);
+    expect(() => as(s, 'allyfe-admin', { type: 'reviewVerification', userId: 'a-grace', approve: true, note: '' })).toThrow(/not sent/);
+    expect(() => as(s, 'allyfe-admin', { type: 'reviewVerification', userId: 'c-kenneth', approve: true, note: '' })).toThrow(/Only artisans and vendors/);
+  });
+});

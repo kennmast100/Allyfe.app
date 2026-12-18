@@ -667,3 +667,12 @@ button.sq.zoomable { position: relative; padding: 0; border: 0; cursor: zoom-in;
 .thumb .mv { position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0; background: rgba(255, 255, 255, .9); color: var(--ink); font: 800 12px/18px var(--ui); cursor: pointer; }
 .check.muted { opacity: .55; }
 .f em.ml-auto { float: right; font-style: normal; }
+
+/* Admin: verification photos to review */
+.vphotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.vphoto { margin: 0; padding: 8px; display: grid; gap: 6px; align-content: start; }
+.vphoto.redo { outline: 2px solid var(--bad); }
+.vphoto a, .vphoto .vmissing { display: block; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #eef1f5; }
+.vphoto img, .vphoto svg, .vphoto a > * { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vphoto .vmissing { display: grid; place-items: center; color: #6b7280; font-size: 13px; }
+.focus ul { margin: 0; padding-left: 18px; }

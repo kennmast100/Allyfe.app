@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Avatar } from '../components/art';
+import { Avatar, Picture } from '../components/art';
 import { BackBar, Empty, Notice, PersonRow, StatusTag, TopBar, ago } from '../components/ui';
+import { VERIFICATION_ITEMS } from '../domain/actions';
 import { CLOSED_STATUSES, formatNaira } from '../domain/rules';
-import type { Job } from '../domain/types';
+import type { Artisan, Job, Vendor } from '../domain/types';
 import { useApp } from '../store/store';
 import { History, JobDetails } from './client';
 import { PayoutRow } from './shared';
@@ -17,6 +18,9 @@ export function AdminHome() {
   const disputes = state.jobs.filter((j) => j.status === 'disputed' && !j.misdescribed);
   const failed = (state.payouts ?? []).filter((p) => p.status === 'failed');
   const processing = (state.payouts ?? []).filter((p) => p.status === 'processing').length;
+  const toVerify = Object.values(state.users)
+    .filter((u): u is Artisan | Vendor => (u.role === 'artisan' || u.role === 'vendor') && u.verification.status === 'review')
+    .sort((a, b) => (a.verification.submittedAt ?? 0) - (b.verification.submittedAt ?? 0));
   return (
     <>
       <TopBar />
@@ -42,6 +46,25 @@ export function AdminHome() {
           {processing} payout{processing > 1 ? 's' : ''} processing.
         </p>
       )}
+      <h3>Verification to review ({toVerify.length})</h3>
+      <p className="small m0 mb8">Artisans can't send quotations and vendors get no materials requests until you approve their photos. Oldest first.</p>
+      {!toVerify.length && <Empty title="Nothing to review">New artisans and vendors appear here when they send their photos.</Empty>}
+      <div className="list">
+        {toVerify.map((u) => (
+          <PersonRow
+            key={u.id}
+            user={u}
+            onClick={() => go({ name: 'person', userId: u.id })}
+            sub={
+              <>
+                {u.role === 'artisan' ? u.trade : `Vendor · ${u.market}`} · {u.city}
+                <br />
+                {u.verification.review?.outcome === 'rejected' ? 'Sent again' : 'Sent'} {u.verification.submittedAt ? ago(u.verification.submittedAt) : ''}
+              </>
+            }
+          />
+        ))}
+      </div>
       <h3>Visit fees to decide ({open.length})</h3>
       <p className="small m0 mb8">
         An artisan marked these jobs not as described. Allyfe holds 10% of the workmanship until you check the job against the client's description and photos. Only you can release it to the artisan.
@@ -146,7 +169,7 @@ export function AdminCase({ job: j }: { job: Job }) {
   );
 }
 
-const ROLE_NAME: Record<string, string> = { artisan: 'Artisan', rep: 'Representative', supervisor: 'Supervisor' };
+const ROLE_NAME: Record<string, string> = { artisan: 'Artisan', rep: 'Representative', supervisor: 'Supervisor', vendor: 'Vendor' };
 type PeopleTab = 'artisan' | 'rep' | 'supervisor';
 
 /**
@@ -155,11 +178,11 @@ type PeopleTab = 'artisan' | 'rep' | 'supervisor';
  */
 export function AdminPeople() {
   const { state, go } = useApp();
-  const [tab, setTab] = useState<PeopleTab>('artisan');
+  const [tab, setTab] = useState<PeopleTab | 'vendor'>('artisan');
   const [q, setQ] = useState('');
   const all = Object.values(state.users).filter((u) => u.role === tab);
   const list = all
-    .filter((u) => !q || `${u.name} ${u.phone} ${u.area} ${'trade' in u ? u.trade : ''}`.toLowerCase().includes(q.toLowerCase()))
+    .filter((u) => !q || `${u.name} ${u.phone} ${u.area} ${'trade' in u ? u.trade : ''} ${'market' in u ? u.market : ''}`.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
   return (
     <>
@@ -167,7 +190,7 @@ export function AdminPeople() {
       <h2>People</h2>
       <p className="sub">Representatives and supervisors sign up as artisans. Open an artisan to make them a representative or a supervisor.</p>
       <div className="tabs" role="tablist">
-        {(['artisan', 'rep', 'supervisor'] as const).map((k) => (
+        {(['artisan', 'rep', 'supervisor', 'vendor'] as const).map((k) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
             {ROLE_NAME[k]}s ({Object.values(state.users).filter((u) => u.role === k).length})
           </button>
@@ -186,7 +209,7 @@ export function AdminPeople() {
             onClick={() => go({ name: 'person', userId: u.id })}
             sub={
               <>
-                {u.role === 'artisan' ? `${u.trade} · ${u.verification.status === 'verified' ? 'verified' : 'not verified'}` : u.role === 'rep' ? u.markets.join(', ') : u.role === 'supervisor' ? `${u.trade} · ${u.inspections} inspections` : ''}
+                {u.role === 'artisan' || u.role === 'vendor' ? `${u.role === 'artisan' ? u.trade : u.market} · ${VSTATUS[u.verification.status]}` : u.role === 'rep' ? u.markets.join(', ') : u.role === 'supervisor' ? `${u.trade} · ${u.inspections} inspections` : ''}
                 <br />
                 {u.area} · {u.phone}
               </>
@@ -194,6 +217,98 @@ export function AdminPeople() {
           />
         ))}
       </div>
+    </>
+  );
+}
+
+const VSTATUS = { none: 'not verified', partial: 'adding photos', review: 'waiting for your review', verified: 'verified' } as const;
+
+/** The photos an artisan or vendor sent, with approve or send back when they are waiting for review. */
+function VerificationReview({ user: u }: { user: Artisan | Vendor }) {
+  const { dispatch } = useApp();
+  const [note, setNote] = useState('');
+  const [redo, setRedo] = useState<string[]>([]);
+  const v = u.verification;
+  const items = VERIFICATION_ITEMS[u.role];
+  const first = u.name.split(' ')[0];
+  const send = (approve: boolean) => {
+    const ok =
+      (approve ? confirm(`Approve ${u.name}? ${u.role === 'artisan' ? 'They can send quotations straight away.' : 'They will start receiving materials requests.'}`) : true) &&
+      dispatch({ type: 'reviewVerification', userId: u.id, approve, note, redo }, approve ? `${u.name} is verified.` : `Sent back to ${first} with your reason.`);
+    if (ok) {
+      setNote('');
+      setRedo([]);
+    }
+  };
+  return (
+    <>
+      <h3>Verification · {VSTATUS[v.status]}</h3>
+      {v.review && (
+        <Notice tone="info" icon={v.review.outcome === 'approved' ? '✓' : 'i'}>
+          {v.review.outcome === 'approved' ? 'Approved' : 'Sent back'} by {v.review.by}, {ago(v.review.at)}
+          {v.review.note ? `: “${v.review.note}”` : '.'}
+        </Notice>
+      )}
+      <div className="vphotos">
+        {items.map((it) => {
+          const f = v.files[it.key];
+          const on = redo.includes(it.key);
+          return (
+            <figure key={it.key} className={'card vphoto' + (on ? ' redo' : '')}>
+              {f ? (
+                <a href={f.startsWith('http') || f.startsWith('data:') ? f : undefined} target="_blank" rel="noreferrer" aria-label={`Open ${it.title}`}>
+                  <Picture src={f} alt={it.title} />
+                </a>
+              ) : (
+                <span className="vmissing">Not added</span>
+              )}
+              <figcaption>
+                <b className="t13">{it.title}</b>
+                <div className="small">{it.hint}</div>
+                {v.status === 'review' && f && (
+                  <label className="check m0">
+                    <input type="checkbox" checked={on} onChange={(e) => setRedo((r) => (e.target.checked ? [...r, it.key] : r.filter((k) => k !== it.key)))} />
+                    <span>Ask for this again</span>
+                  </label>
+                )}
+              </figcaption>
+            </figure>
+          );
+        })}
+      </div>
+      {v.status === 'review' && (
+        <div className="focus">
+          <h4>Check before approving</h4>
+          <ul className="small">
+            {u.role === 'artisan' ? (
+              <>
+                <li>The ID is clear and the name matches “{u.name}”.</li>
+                <li>The face in the selfie matches the ID photo.</li>
+                <li>The work photos look like real {u.trade.toLowerCase()} jobs, not pictures from the internet.</li>
+              </>
+            ) : (
+              <>
+                <li>The certificate names “{u.name}” or “{u.ownerName}”.</li>
+                <li>The shop photo shows a real shop in {u.market}.</li>
+                <li>The owner ID is clear and matches {u.ownerName}.</li>
+              </>
+            )}
+            <li>Call {u.phone || 'them'} if anything is unclear.</li>
+          </ul>
+          <textarea
+            placeholder={redo.length ? 'What is wrong, e.g. The ID photo is blurry; the name is hard to read.' : 'Note (needed if you send it back), e.g. Selfie does not show the ID.'}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={300}
+          />
+          <button className="btn primary" onClick={() => send(true)} disabled={redo.length > 0}>
+            Approve {first}
+          </button>
+          <button className="btn secondary mt8" onClick={() => send(false)}>
+            Send back{redo.length ? ` · ${redo.length} photo${redo.length > 1 ? 's' : ''} to take again` : ''}
+          </button>
+        </div>
+      )}
     </>
   );
 }
@@ -224,7 +339,7 @@ export function AdminPerson({ userId }: { userId: string }) {
         <div>
           <div className="nm">{u.name}</div>
           <div className="sl">
-            {u.role === 'rep' ? 'Allyfe representative' : u.role === 'supervisor' ? 'Allyfe supervisor' : u.role === 'artisan' ? u.trade : u.role} · {u.city}
+            {u.role === 'rep' ? 'Allyfe representative' : u.role === 'supervisor' ? 'Allyfe supervisor' : u.role === 'artisan' ? u.trade : u.role === 'vendor' ? `Vendor · ${u.market}` : u.role} · {u.city}
           </div>
         </div>
         <span />
@@ -266,8 +381,9 @@ export function AdminPerson({ userId }: { userId: string }) {
         </dl>
       </div>
 
-      <h3>Role</h3>
-      {!options.length && (
+      {(u.role === 'artisan' || u.role === 'vendor') && <VerificationReview user={u} />}
+      {u.role !== 'vendor' && <h3>Role</h3>}
+      {!options.length && u.role !== 'vendor' && (
         <Notice tone="info" icon="i">
           {u.role === 'rep' || u.role === 'supervisor'
             ? `${u.name} was set up without an artisan profile, so this account can't be switched. They can sign up again as an artisan.`

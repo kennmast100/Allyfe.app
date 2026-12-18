@@ -157,6 +157,8 @@ export type Action =
   | { type: 'addVerificationFile'; key: string; image: ImageRef }
   | { type: 'submitVerification' }
   | { type: 'approveVerification'; userId: string }
+  /** Allyfe admin: approve submitted documents, or send them back with a reason and the photos to take again. */
+  | { type: 'reviewVerification'; userId: string; approve: boolean; note: string; redo?: string[] }
   /** `media`: up to 10 photos (at most one video). `image` is the older single-photo form. */
   | { type: 'createPost'; media?: ImageRef[]; image?: ImageRef; text: string; stock?: StockItem; beforeAfter?: boolean; place?: string }
   | { type: 'toggleLike'; postId: string }
@@ -1324,6 +1326,32 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const needed = VERIFICATION_ITEMS[u.role].map((i) => i.key);
       if (!needed.every((k) => u.verification.files[k])) fail('Add every photo before submitting.');
       u.verification.status = 'review';
+      u.verification.submittedAt = now;
+      const again = u.verification.review?.outcome === 'rejected';
+      admins().forEach((ad) => alert(ad.id, `${u.name} (${u.role === 'artisan' ? u.trade : 'vendor'}, ${u.city}) ${again ? 'sent their verification photos again' : 'sent verification photos'}. Check them under Verification to review.`));
+      break;
+    }
+    case 'reviewVerification': {
+      const ad = meAs('admin');
+      const u = s.users[action.userId];
+      if (!u || (u.role !== 'artisan' && u.role !== 'vendor')) return fail('Only artisans and vendors are verified.');
+      const v = u.verification;
+      if (v.status !== 'review') fail(v.status === 'verified' ? `${u.name} is already verified.` : `${u.name} has not sent their photos yet.`);
+      const note = action.note.trim().replace(/\s+/g, ' ').slice(0, 300);
+      const keys = VERIFICATION_ITEMS[u.role].map((i) => i.key);
+      const redo = [...new Set(action.redo ?? [])].filter((k) => keys.includes(k));
+      if (action.approve) {
+        v.status = 'verified';
+        v.review = { outcome: 'approved', note, by: ad.name, at: now };
+        alert(u.id, u.role === 'artisan' ? 'Allyfe checked your photos. You are verified: clients can now find you and you can send quotations.' : `Allyfe checked your documents. ${u.name} is verified and will now receive materials requests.`);
+      } else {
+        if (note.length < 10) fail('Tell them what to fix (at least 10 characters). They see your reason.');
+        redo.forEach((k) => delete v.files[k]);
+        v.status = 'partial';
+        v.review = { outcome: 'rejected', note, by: ad.name, at: now, ...(redo.length ? { redo } : {}) };
+        const titles = VERIFICATION_ITEMS[u.role].filter((i) => redo.includes(i.key)).map((i) => i.title);
+        alert(u.id, `Allyfe could not verify you yet. ${note}${titles.length ? ` Please add again: ${titles.join(', ')}.` : ''} Then submit again.`);
+      }
       break;
     }
     case 'approveVerification': {
@@ -1331,6 +1359,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!u || u.role === 'client' || u.role === 'rep' || u.role === 'supervisor' || u.role === 'admin') return fail('Nothing to approve.');
       if (u.verification.status !== 'review') fail('Submit the documents first.');
       u.verification.status = 'verified';
+      u.verification.review = { outcome: 'approved', note: 'Approved (testing shortcut)', by: 'Allyfe', at: now };
       alert(u.id, u.role === 'artisan' ? 'You are verified. Clients can now find you and you can bid on jobs.' : `${u.name} is verified.`);
       break;
     }
