@@ -35,6 +35,8 @@ describe('what each person can see', () => {
     expect(viewFor(s2, null).users[quiet]).toBeUndefined();
     expect(viewFor(s2, 'v-oilmill').users[quiet]).toBeUndefined();
     expect(viewFor(s2, quiet).users[quiet]).toBeTruthy();
+    // Test builds pass the demo accounts so the sign-in picker can list them.
+    expect(viewFor(s2, null, [quiet]).users[quiet]?.phone).toBe('');
     // An artisan sees the clients of jobs they're on even if those clients never posted.
     const job = s.jobs.find((j) => j.artisanId);
     if (job) expect(viewFor(s, job.artisanId!).users[job.clientId]).toBeTruthy();

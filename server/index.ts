@@ -8,7 +8,7 @@ import { fileStorage, postgresStorage } from './storage';
 import { DEMO_ACCOUNTS } from '../src/domain/seed';
 import { normalizePhone } from '../src/domain/rules';
 import type { SignupProfile } from '../src/domain/actions';
-import { viewFor } from '../src/domain/view';
+import { viewFor as viewForUser } from '../src/domain/view';
 import { MediaError, createMediaStore, r2ConfigFromEnv } from './r2';
 import { BANK_CODES, paystackApi } from './paystack';
 import { BankLookupError, createPayments, stripVerified } from './payments';
@@ -43,6 +43,9 @@ const DEMO = APP_ENV !== 'production';
 // (Paystack allows transfers on Registered Business accounts only).
 const PAYSTACK_KEY = process.env.PAYSTACK_SECRET_KEY?.trim() || '';
 if (APP_ENV === 'production' && PAYSTACK_KEY.startsWith('sk_test_')) console.warn('WARNING: production is using a Paystack TEST key.');
+// Test builds list the demo accounts on the sign-in screen, so they stay visible even to signed-out visitors.
+const DEMO_IDS = APP_ENV !== 'production' ? DEMO_ACCOUNTS.map((d) => d.id) : [];
+const viewFor = (state: Parameters<typeof viewForUser>[0], userId: string | null) => viewForUser(state, userId, DEMO_IDS);
 const core = await createCore(storage, { allowDemoActions: DEMO, simulatePayouts: !PAYSTACK_KEY });
 const paystack = PAYSTACK_KEY ? paystackApi(PAYSTACK_KEY) : undefined;
 const payments = paystack ? createPayments({ core, api: paystack, secretKey: PAYSTACK_KEY, transfers: process.env.PAYSTACK_TRANSFERS === 'on', demo: DEMO }) : undefined;

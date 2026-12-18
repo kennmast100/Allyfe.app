@@ -12,6 +12,7 @@ This repository is the first working build: a mobile-first web app (installable 
 npm install
 npm run dev        # app only, data saved on this device: http://localhost:5173
 npm test           # business-rule and server tests
+ALLYFE_TEST_PG=postgres://… npm test   # also runs the Postgres storage test against a throwaway database
 npm run build      # type-check, build the app into dist/ and the server into dist-server/
 npm start          # app + shared server: http://localhost:3000 (saves to data/state.json)
 ```
@@ -111,7 +112,7 @@ public/         Logo, PWA manifest, service worker
 With the server running, all testers share one copy of the data in Postgres. No real money moves. Before production:
 
 1. **SMS:** connect Termii (see above).
-2. **Database shape:** split the single state row into proper tables (users, jobs, proposals, wallets, ledger) and serve each user only their own data.
+2. **Database shape:** done for launch. Each person, job, post, payout and wallet is its own row in `allyfe_records`, each save writes only the rows that changed (one transaction, with the revision in `allyfe_meta`), and each person receives only what `viewFor` allows. The server still holds all data in memory and runs as **one instance**; beyond a few thousand active jobs, move to loading per request.
 3. **Payments:** hold escrow with a licensed provider such as Paystack or Flutterwave, and send withdrawals through their transfer API.
 4. **Verification:** upload photos to object storage and give admins a review queue. NIN lookup could be automated.
 5. **Admin tools:** supervisor assignment for Premium jobs, dispute review and payouts. The app currently has dashed **Simulate** buttons where these would go.

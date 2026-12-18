@@ -63,8 +63,9 @@ const openForOffers = (j: Job) => {
  * transactions, alerts, addresses of jobs they aren't part of, competitors' bids
  * and competitors' supply offers.
  * `userId` null is the signed-out welcome screen: public profiles and posts only.
+ * `alwaysShow` lists accounts everyone may see anyway (the demo accounts on test builds, for the sign-in picker).
  */
-export function viewFor(state: AppState, userId: string | null): AppState {
+export function viewFor(state: AppState, userId: string | null, alwaysShow: readonly string[] = []): AppState {
   const me: User | undefined = userId ? state.users[userId] : undefined;
   const phoneOk = new Set<string>(me ? [me.id] : []);
   const jobs: Job[] = [];
@@ -168,7 +169,7 @@ export function viewFor(state: AppState, userId: string | null): AppState {
   // (a job, a post, a comment, a like, a review, a support chat). Admins see everyone; pros and vendors are public.
   const tickets = me ? (state.tickets ?? []).filter((t) => me.role === 'admin' || t.userId === me.id) : [];
   const payouts = me ? (state.payouts ?? []).filter((p) => me.role === 'admin' || p.userId === me.id) : [];
-  const seen = new Set<string>([...phoneOk]);
+  const seen = new Set<string>([...phoneOk, ...alwaysShow]);
   for (const j of jobs) {
     seen.add(j.clientId);
     for (const m of j.supply?.messages ?? []) seen.add(m.from);
