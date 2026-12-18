@@ -67,7 +67,7 @@ setInterval(() => {
   void core.tick().then(() => payments?.process());
 }, 60_000).unref();
 // Real texts when Termii is configured; otherwise staging shows the code on screen and production refuses.
-const sms = process.env.TERMII_API_KEY ? termiiSender(process.env.TERMII_API_KEY, process.env.TERMII_SENDER_ID || 'Allyfe', process.env.TERMII_BASE_URL) : undefined;
+const sms = process.env.TERMII_API_KEY ? termiiSender(process.env.TERMII_API_KEY, process.env.TERMII_SENDER_ID || 'Allyfe', process.env.TERMII_BASE_URL || undefined, process.env.TERMII_CHANNEL || 'dnd') : undefined;
 const auth = await createAuth({ store: storage.auth, sms, showCodes: DEMO });
 
 const media = createMediaStore(r2ConfigFromEnv());

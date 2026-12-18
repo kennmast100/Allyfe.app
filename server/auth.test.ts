@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createAuth, memoryAuthStore } from './auth';
+import { createAuth, memoryAuthStore, termiiSender } from './auth';
+import { vi } from 'vitest';
 import { createCore, memoryStorage } from './core';
 import type { SignupProfile } from '../src/domain/actions';
 import { normalizePhone } from '../src/domain/rules';
@@ -125,5 +126,22 @@ describe('sign up', () => {
     const core = await createCore(memoryStorage(), { seed: fixtureState });
     const r = await core.apply({ userId: 'c-kenneth', action: { type: 'registerUser', phone: '+2348152223337', profile: { role: 'client', name: 'X Y Z', city: 'Lagos', area: 'Yaba' } }, now: Date.now(), nonce: 'regxxxx1' });
     expect(r).toMatchObject({ ok: false, status: 400 });
+  });
+});
+
+describe('termii sender', () => {
+  it('posts to the dashboard base URL on the DND route and accepts code ok', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify({ code: 'ok', message_id: '1' }), { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    await termiiSender('k', 'Allyfe', 'https://v3.api.termii.com/')('+2348030001111', 'hi');
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://v3.api.termii.com/api/sms/send');
+    expect(JSON.parse(String(init.body))).toMatchObject({ to: '2348030001111', from: 'Allyfe', channel: 'dnd' });
+    vi.unstubAllGlobals();
+  });
+  it('throws when Termii answers 200 with an error code', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ code: 'error', message: 'Sender ID not approved' }), { status: 200 }));
+    await expect(termiiSender('k', 'Allyfe')('+2348030001111', 'hi')).rejects.toThrow(/refused/);
+    vi.unstubAllGlobals();
   });
 });

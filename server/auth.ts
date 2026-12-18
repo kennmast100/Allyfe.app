@@ -131,14 +131,27 @@ export function memoryAuthStore(): AuthStore {
   };
 }
 
-/** Termii (Nigerian SMS provider). Untested until an account and key are connected. */
-export function termiiSender(apiKey: string, senderId: string, baseUrl = 'https://api.ng.termii.com'): SendSms {
+/**
+ * Termii (Nigerian SMS provider). Untested until an account and key are connected.
+ * Uses the DND route by default so codes reach numbers that block promotional texts;
+ * that route needs an approved sender ID. Use the base URL shown on your Termii dashboard.
+ */
+export function termiiSender(apiKey: string, senderId: string, baseUrl = 'https://api.ng.termii.com', channel = 'dnd'): SendSms {
+  const url = `${baseUrl.replace(/\/+$/, '')}/api/sms/send`;
   return async (phone, text) => {
-    const r = await fetch(`${baseUrl}/api/sms/send`, {
+    const r = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ api_key: apiKey, to: phone.replace('+', ''), from: senderId, sms: text, type: 'plain', channel: 'generic' }),
+      body: JSON.stringify({ api_key: apiKey, to: phone.replace('+', ''), from: senderId, sms: text, type: 'plain', channel }),
     });
-    if (!r.ok) throw new Error(`Termii ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const body = await r.text();
+    if (!r.ok) throw new Error(`Termii ${r.status}: ${body.slice(0, 200)}`);
+    let res: { code?: string; message_id?: string } = {};
+    try {
+      res = JSON.parse(body);
+    } catch {
+      /* not JSON; accept the 2xx */
+    }
+    if (res.code && res.code !== 'ok') throw new Error(`Termii refused: ${body.slice(0, 200)}`);
   };
 }
