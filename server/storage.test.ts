@@ -13,11 +13,17 @@ const roundTrip = (s: ReturnType<typeof seedState>) => {
 
 describe('rows layout', () => {
   it('splits the state into rows and puts it back exactly, keeping list order', () => {
-    for (const s of [seedState(), fixtureState(Date.now())]) {
+    const paid = fixtureState(Date.now());
+    paid.charges = [
+      { ref: 'ch-2', userId: 'c-kenneth', amount: 5000, action: { type: 'acceptBid' }, nonce: 'n2', status: 'pending', at: 2 },
+      { ref: 'ch-1', userId: 'c-kenneth', amount: 9000, action: { type: 'acceptBid' }, nonce: 'n1', status: 'paid', at: 1 },
+    ];
+    for (const s of [seedState(), fixtureState(Date.now()), paid]) {
       const back = roundTrip(s);
       expect(back).toEqual({ ...JSON.parse(JSON.stringify(s)), sessionUserId: null });
       expect(back.jobs.map((j) => j.id)).toEqual(s.jobs.map((j) => j.id));
     }
+    expect(roundTrip(paid).charges!.map((c) => c.ref)).toEqual(['ch-2', 'ch-1']);
   });
   it('one row per person, job and post', () => {
     const s = fixtureState(Date.now());

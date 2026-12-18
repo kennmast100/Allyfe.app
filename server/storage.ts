@@ -6,8 +6,8 @@ import type { AuthStore } from './auth';
 import type { AppState } from '../src/domain/types';
 import { STATE_VERSION } from '../src/domain/seed';
 
-/** Lists of records with an `id`, stored one row each, in the order the app keeps them. */
-const LISTS = ['jobs', 'posts', 'tickets', 'payouts', 'charges'] as const;
+/** Lists of records stored one row each, in the order the app keeps them, with the field that identifies each record. */
+const LISTS: Record<string, string> = { jobs: 'id', posts: 'id', tickets: 'id', payouts: 'id', charges: 'ref' };
 /** Records keyed by an id (people) or by a person's id (their wallet, transactions, alerts…), stored one row each. */
 const MAPS = ['users', 'wallets', 'txns', 'alerts', 'favourites', 'saved'] as const;
 type Row = { kind: string; id: string; json: string };
@@ -18,10 +18,15 @@ export function toRows(state: AppState): { rows: Row[]; meta: Record<string, unk
   const meta: Record<string, unknown> = {};
   const st = state as unknown as Record<string, unknown>;
   for (const [key, value] of Object.entries(st)) {
-    if ((LISTS as readonly string[]).includes(key)) {
-      const list = value as { id: string }[] | undefined;
-      meta['order:' + key] = list ? list.map((x) => x.id) : null;
-      for (const x of list ?? []) rows.push({ kind: key, id: x.id, json: JSON.stringify(x) });
+    if (key in LISTS) {
+      const list = value as Record<string, unknown>[] | undefined;
+      const idOf = (x: Record<string, unknown>) => {
+        const id = x[LISTS[key]];
+        if (typeof id !== 'string' || !id) throw new Error(`A ${key} record has no ${LISTS[key]}; refusing to save.`);
+        return id;
+      };
+      meta['order:' + key] = list ? list.map(idOf) : null;
+      for (const x of list ?? []) rows.push({ kind: key, id: idOf(x), json: JSON.stringify(x) });
     } else if ((MAPS as readonly string[]).includes(key)) {
       const rec = value as Record<string, unknown> | undefined;
       meta['has:' + key] = rec !== undefined;
