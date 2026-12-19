@@ -391,6 +391,22 @@ export function completionSplit(job: Pick<Job, 'escrow' | 'tier' | 'clientFee'>)
   return { serviceFee, platform, artisan: serviceFee - platform, rate: feePercent(job.tier) };
 }
 
+export type DisputeOutcome = 'artisan' | 'client' | 'split' | 'resume';
+/**
+ * How an admin's decision on a disputed job moves the money Allyfe holds. `artisanShare`: for a split, the part of
+ * the service fee (before Allyfe's fee) the artisan earned. Materials money not yet spent always goes back to the
+ * client; the client's service fee is kept by Allyfe only when the artisan is paid in full.
+ */
+export function disputeSplit(job: Pick<Job, 'escrow' | 'tier' | 'clientFee' | 'serviceFee'>, outcome: DisputeOutcome, artisanShare = 0) {
+  const clientFee = Math.min(job.clientFee ?? 0, job.escrow);
+  const serviceFee = Math.max(0, Math.min(job.serviceFee ?? job.escrow - clientFee, job.escrow - clientFee));
+  const unspent = job.escrow - clientFee - serviceFee;
+  const gross = outcome === 'artisan' ? serviceFee : outcome === 'split' ? Math.round(artisanShare) : 0;
+  const platform = platformFee(gross, job.tier);
+  const keepFee = outcome === 'artisan' ? clientFee : 0;
+  return { held: job.escrow, serviceFee, unspent, clientFee, gross, platform, artisan: gross - platform, keepFee, clientRefund: serviceFee - gross + unspent + clientFee - keepFee, rate: feePercent(job.tier) };
+}
+
 /** The 10% rule on the service fee: what goes to the artisan for the visit and what returns to the client. */
 export function misdescribedSplit(serviceFee: number): { artisan: number; clientRefund: number } {
   const artisan = Math.round(serviceFee * MISDESCRIBED_FORFEIT);

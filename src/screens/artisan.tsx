@@ -445,7 +445,9 @@ export function ArtisanJob({ job: j }: { job: Job }) {
       focus = (
         <div className="focus bad">
           <h4>{j.status === 'disputed' ? 'Allyfe is reviewing' : 'This job is closed'}</h4>
-          <p>{j.status === 'disputed' ? 'An admin will contact you and the client.' : 'Contact Allyfe support if you have questions.'}</p>
+          {j.status === 'disputed' && j.dispute && <p>The client's concern: “{j.dispute.reason}”</p>}
+          {j.status !== 'disputed' && j.dispute?.decided && <p>Allyfe's decision: “{j.dispute.decided.note}”</p>}
+          <p>{j.status === 'disputed' ? 'An Allyfe admin will call you and the client, then decide. The money stays held until then.' : 'Contact Allyfe support if you have questions.'}</p>
         </div>
       );
   }

@@ -302,6 +302,13 @@ export type Job = {
    * Set when the artisan marks the job not as described. The 10% visit fee stays held by Allyfe
    * until an admin decides: release it to the artisan, or return it to the client.
    */
+  /** A concern the client raised, and the admin's decision on it. `from`: the status the job was in. */
+  dispute?: {
+    reason: string;
+    from: JobStatus;
+    at: number;
+    decided?: { outcome: 'artisan' | 'client' | 'split' | 'resume'; artisan: number; clientRefund: number; note: string; by: string; at: number };
+  };
   misdescribed?: { fee: number; at: number; decided?: { outcome: 'artisan' | 'client'; note: string; by: string; at: number } };
   /** The job's exact location from the client's phone (GPS), shared with the hired artisan and the representative. */
   geo?: GeoPoint;

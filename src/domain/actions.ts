@@ -22,6 +22,8 @@ import {
   bidCharge,
   catalogItem,
   completionSplit,
+  disputeSplit,
+  type DisputeOutcome,
   customKey,
   dayKey,
   earliestWorkDay,
@@ -142,7 +144,9 @@ export type Action =
    */
   | { type: 'changeRole'; userId: string; to: 'artisan' | 'rep' | 'supervisor'; markets?: string[] }
   | { type: 'notFinished'; jobId: string }
-  | { type: 'raiseConcern'; jobId: string }
+  | { type: 'raiseConcern'; jobId: string; reason: string }
+  /** Allyfe admin: settle a disputed job. `artisanShare` (split only): the part of the service fee the artisan earned, before Allyfe's fee. */
+  | { type: 'resolveDispute'; jobId: string; outcome: DisputeOutcome; artisanShare?: number; note: string }
   | { type: 'completeJob'; jobId: string }
   | { type: 'rateJob'; jobId: string; work: number; attitude: number; text: string }
   | { type: 'reportNoShow'; jobId: string }
@@ -1077,7 +1081,10 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       } else credit(j.clientId, m.fee, `Visit fee returned · ${j.title}`, j.id);
       j.escrow -= m.fee;
       m.decided = { outcome: action.release ? 'artisan' : 'client', note, by: ad.name, at: now };
-      if (j.status === 'disputed') j.status = 'not_as_described';
+      if (j.status === 'disputed') {
+        j.status = 'not_as_described';
+        if (j.dispute && !j.dispute.decided) j.dispute.decided = { outcome: action.release ? 'artisan' : 'client', artisan: action.release ? m.fee : 0, clientRefund: action.release ? 0 : m.fee, note, by: ad.name, at: now };
+      }
       log(j, action.release ? `Allyfe admin released the ${formatNaira(m.fee)} visit fee to ${a}: ${note}` : `Allyfe admin returned the ${formatNaira(m.fee)} visit fee to the client: ${note}`, ad.name);
       alert(j.artisanId!, action.release ? `An Allyfe admin released ${formatNaira(m.fee)} for your visit to “${j.title}”. Reason: ${note}` : `An Allyfe admin did not release the visit fee for “${j.title}”; it went back to the client. Reason: ${note}`, j.id);
       alert(j.clientId, action.release ? `An Allyfe admin paid ${a} the ${formatNaira(m.fee)} visit fee for “${j.title}”. Reason: ${note}` : `An Allyfe admin returned the ${formatNaira(m.fee)} visit fee for “${j.title}” to you. Reason: ${note}`, j.id);
@@ -1175,9 +1182,73 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const j = job(action.jobId);
       const c = ownClient(j);
       expect(j, 'awaiting_client', 'not_as_described', 'in_progress', 'no_show');
+      const reason = (action.reason ?? '').trim().replace(/\s+/g, ' ').slice(0, 500);
+      if (reason.length < 10) fail('Tell Allyfe what went wrong (at least 10 characters).');
+      j.dispute = { reason, from: j.status, at: now };
       j.status = 'disputed';
-      log(j, 'Concern raised · Allyfe is reviewing', c.name);
-      if (j.artisanId) alert(j.artisanId, `${c.name} raised a concern on “${j.title}”. An Allyfe admin will contact you.`, j.id);
+      log(j, `Concern raised · Allyfe is reviewing: “${reason}”`, c.name);
+      if (j.artisanId) alert(j.artisanId, `${c.name} raised a concern on “${j.title}”: “${reason}” An Allyfe admin will contact you. The money stays held until then.`, j.id);
+      admins().forEach((ad) => alert(ad.id, `${c.name} raised a concern on “${j.title}” (${j.city}): “${reason}” Speak to both people, then settle it.`, j.id));
+      break;
+    }
+    case 'resolveDispute': {
+      const ad = meAs('admin');
+      const j = job(action.jobId);
+      expect(j, 'disputed');
+      const d = j.dispute || fail('This job has no concern to settle.');
+      if (j.misdescribed && !j.misdescribed.decided) fail('Decide the visit fee first.');
+      const note = action.note.trim().replace(/\s+/g, ' ').slice(0, 300);
+      if (note.length < 10) fail('Write the reason (at least 10 characters). Both sides see it.');
+      const a = j.artisanId ? name(j.artisanId) : 'the artisan';
+      if (action.outcome === 'resume') {
+        if (d.from === 'not_as_described' || d.from === 'no_show') fail('This job cannot simply continue. Pay, refund or split instead.');
+        j.status = d.from;
+        if (j.status === 'awaiting_client') j.awaitingSince = now;
+        d.decided = { outcome: 'resume', artisan: 0, clientRefund: 0, note, by: ad.name, at: now };
+        log(j, `Allyfe admin settled the concern · the job continues: ${note}`, ad.name);
+        alert(j.clientId, `An Allyfe admin settled your concern on “${j.title}”: the job continues. ${note}`, j.id);
+        if (j.artisanId) alert(j.artisanId, `An Allyfe admin settled the concern on “${j.title}”: the job continues. ${note}`, j.id);
+        break;
+      }
+      if (!['artisan', 'client', 'split'].includes(action.outcome)) fail('Choose how to settle it.');
+      if (action.outcome !== 'client' && !j.artisanId) fail('No artisan is on this job. Refund the client instead.');
+      const sp = j.supply;
+      if (sp?.orders.some((o) => o.status === 'dispatched')) fail('Materials are on the way. Wait until the client receives or refuses them.');
+      const split = disputeSplit(j, action.outcome, action.artisanShare ?? 0);
+      if (action.outcome === 'split' && !(split.gross > 0 && split.gross < split.serviceFee)) fail(`For a split, enter what the artisan earned: more than ₦0 and less than ${formatNaira(split.serviceFee)}.`);
+      if (sp && !['complete', 'cancelled'].includes(sp.status)) {
+        for (const o of sp.orders.filter((x) => ['issued', 'confirmed'].includes(x.status))) {
+          o.status = 'cancelled';
+          alert(o.vendorId, `“${j.title}” was closed by Allyfe. Purchase order ${o.ref} is cancelled; please don't send the materials.`, j.id);
+        }
+        sp.plan = undefined;
+        sp.offers.forEach((o) => (o.status = 'withdrawn'));
+        sp.status = 'cancelled';
+        alertRep(j, `Allyfe closed “${j.title}” after a concern. Supply ${sp.ref} is closed.`);
+      }
+      if (split.gross > 0) {
+        credit(j.artisanId!, split.artisan, `Service fee · ${j.title} (settled by Allyfe, after ${split.rate} fee)`, j.id);
+        credit(ALLYFE_ACCOUNT, split.platform, `${split.rate} fee · ${j.tier} job ${j.ref} (dispute)`);
+        txn(j.clientId, `Workmanship released · ${j.title}`, split.gross, 'out');
+        const art = s.users[j.artisanId!];
+        if (art?.role === 'artisan') art.jobsDone += 1;
+      }
+      if (split.keepFee) credit(ALLYFE_ACCOUNT, split.keepFee, `Client service fee · ${j.tier} job ${j.ref}`);
+      credit(j.clientId, split.clientRefund, `Refund · ${j.title} (settled by Allyfe)`, j.id);
+      j.escrow = 0;
+      j.clientFee = 0;
+      j.status = split.gross > 0 ? 'completed' : 'refunded';
+      d.decided = { outcome: action.outcome, artisan: split.artisan, clientRefund: split.clientRefund, note, by: ad.name, at: now };
+      const what =
+        action.outcome === 'artisan' ? `${a} paid in full` : action.outcome === 'client' ? `${formatNaira(split.clientRefund)} refunded to the client` : `split · ${formatNaira(split.artisan)} to ${a}, ${formatNaira(split.clientRefund)} back to the client`;
+      log(j, `Allyfe admin settled the concern · ${what}: ${note}`, ad.name);
+      alert(
+        j.clientId,
+        `An Allyfe admin settled your concern on “${j.title}”. ${split.clientRefund ? `${formatNaira(split.clientRefund)} is being refunded to you` : `${a} has been paid`}${split.clientRefund && split.gross ? ` and ${a} was paid for the part done` : ''}. Reason: ${note}`,
+        j.id,
+      );
+      if (j.artisanId)
+        alert(j.artisanId, split.gross ? `An Allyfe admin settled the concern on “${j.title}”. ${formatNaira(split.artisan)} is on its way to ${bankOf(j.artisanId)}. Reason: ${note}` : `An Allyfe admin settled the concern on “${j.title}” with a full refund to the client. Reason: ${note}`, j.id);
       break;
     }
     case 'completeJob': {

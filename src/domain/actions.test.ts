@@ -313,7 +313,7 @@ describe('the full journey', () => {
   it('lets the admin return the visit fee to the client instead, even after the client disputes', () => {
     let { s, job } = delivered();
     s = as(s, 'a-ibrahim', { type: 'flagMisdescribed', jobId: job.id });
-    s = as(s, 'c-kenneth', { type: 'raiseConcern', jobId: job.id });
+    s = as(s, 'c-kenneth', { type: 'raiseConcern', jobId: job.id, reason: 'The work was not done as agreed.' });
     const before = bal(s, 'c-kenneth');
     s = as(s, 'allyfe-admin', { type: 'decideMisdescribed', jobId: job.id, release: false, note: 'The job matched the description.' });
     expect(bal(s, 'c-kenneth') - before).toBe(2000);
@@ -1100,7 +1100,7 @@ describe('no wallets: payouts and refunds', () => {
     const fin = new Date(2026, 10, 4, 9).getTime();
     at(fin);
     s = as(s, 'a-ibrahim', { type: 'startWork', jobId: job.id }, { type: 'finishWork', jobId: job.id });
-    s = as(s, 'c-kenneth', { type: 'raiseConcern', jobId: job.id });
+    s = as(s, 'c-kenneth', { type: 'raiseConcern', jobId: job.id, reason: 'The work was not done as agreed.' });
     s = tick(s, fin + 100 * 3600_000);
     expect(J(s, job.id).status).toBe('disputed');
   });
@@ -1214,5 +1214,59 @@ describe('admin verification review', () => {
     const s = fixtureState(T0);
     expect(() => as(s, 'allyfe-admin', { type: 'reviewVerification', userId: 'a-grace', approve: true, note: '' })).toThrow(/not sent/);
     expect(() => as(s, 'allyfe-admin', { type: 'reviewVerification', userId: 'c-kenneth', approve: true, note: '' })).toThrow(/Only artisans and vendors/);
+  });
+});
+
+describe('admin settles a concern', () => {
+  const finished = () => {
+    let { s, job } = delivered();
+    at(new Date(2026, 10, 4, 9).getTime());
+    s = as(s, 'a-ibrahim', { type: 'startWork', jobId: job.id }, { type: 'finishWork', jobId: job.id });
+    expect(() => as(s, 'c-kenneth', { type: 'raiseConcern', jobId: job.id, reason: 'bad' })).toThrow(/at least 10/);
+    s = as(s, 'c-kenneth', { type: 'raiseConcern', jobId: job.id, reason: 'Two rows of tiles are uneven.' });
+    return { s, job, artisan: paid(s, 'a-ibrahim'), client: bal(s, 'c-kenneth'), allyfe: s.wallets.allyfe ?? 0 };
+  };
+  const settle = (s: AppState, jobId: string, outcome: 'artisan' | 'client' | 'split' | 'resume', artisanShare?: number) =>
+    as(s, 'allyfe-admin', { type: 'resolveDispute', jobId, outcome, artisanShare, note: 'Spoke to both people on the phone.' });
+
+  it('records the reason, tells the artisan and the admins, and only an admin can settle', () => {
+    const { s, job } = finished();
+    expect(J(s, job.id)).toMatchObject({ status: 'disputed', escrow: 21000, dispute: { reason: 'Two rows of tiles are uneven.', from: 'awaiting_client' } });
+    expect(s.alerts['a-ibrahim'][0].text).toMatch(/tiles are uneven/);
+    expect(s.alerts['allyfe-admin'][0].text).toMatch(/raised a concern.*tiles are uneven/);
+    for (const who of ['a-ibrahim', 'c-kenneth']) expect(() => as(s, who, { type: 'resolveDispute', jobId: job.id, outcome: 'artisan', note: 'Spoke to both people.' })).toThrow(/Only admins/);
+    expect(() => as(s, 'allyfe-admin', { type: 'resolveDispute', jobId: job.id, outcome: 'artisan', note: 'ok' })).toThrow(/at least 10/);
+  });
+
+  it('splits: pays the artisan for the part done (minus the Allyfe fee) and refunds the rest with the client fee', () => {
+    const f = finished();
+    expect(() => settle(f.s, f.job.id, 'split', 0)).toThrow(/split/);
+    expect(() => settle(f.s, f.job.id, 'split', 20000)).toThrow(/split/);
+    const s = settle(f.s, f.job.id, 'split', 8000);
+    expect(paid(s, 'a-ibrahim') - f.artisan).toBe(7600);
+    expect(bal(s, 'c-kenneth') - f.client).toBe(13000);
+    expect(s.wallets.allyfe - f.allyfe).toBe(400);
+    expect(J(s, f.job.id)).toMatchObject({ status: 'completed', escrow: 0, dispute: { decided: { outcome: 'split', artisan: 7600, clientRefund: 13000 } } });
+    expect(s.alerts['c-kenneth'][0].text).toMatch(/₦13,000 is being refunded/);
+    expect(() => settle(s, f.job.id, 'client')).toThrow(DomainError);
+  });
+
+  it('refunds the client in full, or pays the artisan in full', () => {
+    const f = finished();
+    let s = settle(f.s, f.job.id, 'client');
+    expect(bal(s, 'c-kenneth') - f.client).toBe(21000);
+    expect(paid(s, 'a-ibrahim')).toBe(f.artisan);
+    expect(J(s, f.job.id).status).toBe('refunded');
+    s = settle(f.s, f.job.id, 'artisan');
+    expect(paid(s, 'a-ibrahim') - f.artisan).toBe(19000);
+    expect(bal(s, 'c-kenneth')).toBe(f.client);
+    expect(s.wallets.allyfe - f.allyfe).toBe(2000);
+    expect(J(s, f.job.id).status).toBe('completed');
+  });
+
+  it('lets the job continue, restarting the 3-day clock', () => {
+    const f = finished();
+    const s = settle(f.s, f.job.id, 'resume');
+    expect(J(s, f.job.id)).toMatchObject({ status: 'awaiting_client', escrow: 21000, awaitingSince: clock });
   });
 });

@@ -146,7 +146,7 @@ export function viewFor(state: AppState, userId: string | null, alwaysShow: read
       if (j.artisanId) phoneOk.add(j.artisanId);
       continue;
     }
-    if (me?.role === 'admin' && (j.misdescribed || j.status === 'disputed' || ticketJobs.has(j.id))) {
+    if (me?.role === 'admin' && (j.misdescribed || j.dispute || j.status === 'disputed' || ticketJobs.has(j.id))) {
       // Allyfe admins settle disputes, so they see the whole job: description, photos, activity and both people's numbers.
       jobs.push(j);
       phoneOk.add(j.clientId);

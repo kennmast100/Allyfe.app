@@ -993,9 +993,7 @@ export function ClientJob({ job: j }: { job: Job }) {
             <button className="btn secondary" onClick={() => dispatch({ type: 'notFinished', jobId: j.id }, `${af} has been told the work isn't finished.`)}>
               Not finished yet
             </button>
-            <button className="btn concern" onClick={() => dispatch({ type: 'raiseConcern', jobId: j.id }, 'Allyfe will review and contact you both.')}>
-              Raise a concern
-            </button>
+            <ConcernButton job={j} label="Raise a concern" />
           </div>
         </div>
       );
@@ -1067,9 +1065,7 @@ export function ClientJob({ job: j }: { job: Job }) {
             Post the job again with the right details
           </button>
           {!j.misdescribed?.decided && (
-            <button className="btn concern" onClick={() => dispatch({ type: 'raiseConcern', jobId: j.id }, 'Allyfe will review and contact you both.')}>
-              I disagree, ask Allyfe to review
-            </button>
+            <ConcernButton job={j} label="I disagree, ask Allyfe to review" />
           )}
         </div>
       );
@@ -1087,7 +1083,8 @@ export function ClientJob({ job: j }: { job: Job }) {
       focus = (
         <div className="focus bad">
           <h4>Allyfe is reviewing</h4>
-          <p>Money still held stays with Allyfe until an admin has spoken to you both.</p>
+          {j.dispute && <p>Your concern: “{j.dispute.reason}”</p>}
+          <p>An Allyfe admin will call you and {af || 'the artisan'}. The money stays held until they decide; you'll get an alert with the outcome.</p>
         </div>
       );
       break;
@@ -1354,4 +1351,32 @@ export function RateJob({ jobId }: { jobId: string }) {
 /** How a payment is made: the exact amount by card or bank transfer, held by Allyfe for this job only. */
 export function PayHow({ due }: { due: number }) {
   return <div className="small mt6">{formatNaira(due)} by card or bank transfer. Allyfe holds it for this job only and pays it out when you confirm. Nothing is stored in a wallet.</div>;
+}
+
+/** Opens a short form: the client says what went wrong before Allyfe reviews the job. */
+function ConcernButton({ job: j, label }: { job: Job; label: string }) {
+  const { dispatch } = useApp();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  if (!open)
+    return (
+      <button className="btn concern" onClick={() => setOpen(true)}>
+        {label}
+      </button>
+    );
+  return (
+    <div className="concern-form">
+      <label className="f" htmlFor={'concern-' + j.id}>
+        What went wrong?
+      </label>
+      <textarea id={'concern-' + j.id} placeholder="e.g. The tiles are uneven in two places and he stopped answering calls." value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} autoFocus />
+      <p className="small m0">An Allyfe admin reads this, calls you both, then decides. The money stays held until then.</p>
+      <button className="btn concern" disabled={reason.trim().length < 10} onClick={() => dispatch({ type: 'raiseConcern', jobId: j.id, reason }, 'Sent. Allyfe will review and contact you both.') && setOpen(false)}>
+        Send to Allyfe
+      </button>
+      <button className="btn secondary" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
+    </div>
+  );
 }

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Avatar, Picture } from '../components/art';
 import { BackBar, Empty, Notice, PersonRow, StatusTag, TopBar, ago } from '../components/ui';
 import { VERIFICATION_ITEMS } from '../domain/actions';
-import { CLOSED_STATUSES, formatNaira } from '../domain/rules';
+import { CLOSED_STATUSES, disputeSplit, formatNaira, type DisputeOutcome } from '../domain/rules';
 import type { Artisan, Job, Vendor } from '../domain/types';
 import { useApp } from '../store/store';
 import { History, JobDetails } from './client';
@@ -15,7 +15,8 @@ export function AdminHome() {
   const { state, user, go } = useApp();
   const cases = state.jobs.filter((j) => j.misdescribed).sort((a, b) => Number(pending(b)) - Number(pending(a)) || b.misdescribed!.at - a.misdescribed!.at);
   const open = cases.filter(pending);
-  const disputes = state.jobs.filter((j) => j.status === 'disputed' && !j.misdescribed);
+  const disputes = state.jobs.filter((j) => j.status === 'disputed' && (!j.misdescribed || j.misdescribed.decided)).sort((a, b) => (a.dispute?.at ?? 0) - (b.dispute?.at ?? 0));
+  const settled = state.jobs.filter((j) => j.dispute?.decided && !j.misdescribed).sort((a, b) => b.dispute!.decided!.at - a.dispute!.decided!.at).slice(0, 5);
   const failed = (state.payouts ?? []).filter((p) => p.status === 'failed');
   const processing = (state.payouts ?? []).filter((p) => p.status === 'processing').length;
   const toVerify = Object.values(state.users)
@@ -77,9 +78,20 @@ export function AdminHome() {
       </div>
       {disputes.length > 0 && (
         <>
-          <h3>Other concerns ({disputes.length})</h3>
+          <h3>Concerns to settle ({disputes.length})</h3>
+          <p className="small m0 mb8">A client raised a concern. The money stays held until you call both people and decide. Oldest first.</p>
           <div className="list">
             {disputes.map((j) => (
+              <CaseRow key={j.id} job={j} onOpen={() => go({ name: 'job', jobId: j.id })} />
+            ))}
+          </div>
+        </>
+      )}
+      {settled.length > 0 && (
+        <>
+          <h3>Recently settled</h3>
+          <div className="list">
+            {settled.map((j) => (
               <CaseRow key={j.id} job={j} onOpen={() => go({ name: 'job', jobId: j.id })} />
             ))}
           </div>
@@ -102,7 +114,17 @@ function CaseRow({ job: j, onOpen }: { job: Job; onOpen: () => void }) {
         <div className="small">
           {a?.name ?? 'No artisan'} · client {c?.name} · {j.city}
         </div>
-        <div className="small">{m ? (m.decided ? `Decided: ${m.decided.outcome === 'artisan' ? 'paid to artisan' : 'returned to client'}` : `Marked ${ago(m.at)}`) : 'Concern raised by the client'}</div>
+        <div className="small">
+          {j.status === 'disputed' && j.dispute && (!m || m.decided)
+            ? `Concern ${ago(j.dispute.at)}: “${j.dispute.reason.length > 70 ? j.dispute.reason.slice(0, 70) + '…' : j.dispute.reason}”`
+            : j.dispute?.decided && !m
+              ? `Settled ${ago(j.dispute.decided.at)}: ${j.dispute.decided.outcome === 'resume' ? 'job continued' : `${formatNaira(j.dispute.decided.artisan)} to artisan, ${formatNaira(j.dispute.decided.clientRefund)} refunded`}`
+              : m
+              ? m.decided
+                ? `Decided: ${m.decided.outcome === 'artisan' ? 'paid to artisan' : 'returned to client'}`
+                : `Marked ${ago(m.at)}`
+              : 'Concern raised by the client'}
+        </div>
       </div>
       {m && (
         <span className="tr">
@@ -151,8 +173,14 @@ export function AdminCase({ job: j }: { job: Job }) {
           {m.decided.outcome === 'artisan' ? `Released ${formatNaira(m.fee)} to ${a?.name}` : `Returned ${formatNaira(m.fee)} to ${c.name}`} · {m.decided.by}, {ago(m.decided.at)}. “{m.decided.note}”
         </Notice>
       )}
-      {!m && j.status === 'disputed' && <Notice>The client raised a concern on this job. Contact both people to settle it.</Notice>}
-      {!m && j.status !== 'disputed' && (
+      {j.status === 'disputed' && (!m || m.decided) && <SettleDispute job={j} />}
+      {j.dispute?.decided && (
+        <Notice tone="info" icon="✓">
+          Concern settled by {j.dispute.decided.by}, {ago(j.dispute.decided.at)}:{' '}
+          {j.dispute.decided.outcome === 'resume' ? 'the job continued' : `${formatNaira(j.dispute.decided.artisan)} to the artisan, ${formatNaira(j.dispute.decided.clientRefund)} refunded to the client`}. “{j.dispute.decided.note}”
+        </Notice>
+      )}
+      {!m && j.status !== 'disputed' && !j.dispute && (
         <Notice tone="info" icon="i">
           You can see this job because a support conversation is about it.
         </Notice>
@@ -166,6 +194,90 @@ export function AdminCase({ job: j }: { job: Job }) {
       <JobDetails job={j} />
       <History job={j} />
     </>
+  );
+}
+
+const OUTCOMES: { key: DisputeOutcome; title: string; hint: string }[] = [
+  { key: 'artisan', title: 'Pay the artisan in full', hint: 'The work was done as agreed.' },
+  { key: 'client', title: 'Refund the client in full', hint: 'The work was not done, or must be redone by someone else.' },
+  { key: 'split', title: 'Split it', hint: 'Part of the work was done. Pay the artisan for that part and refund the rest.' },
+  { key: 'resume', title: 'Let the job continue', hint: 'Both agreed how to go on. Nobody is paid yet.' },
+];
+
+/** Admin: settle a client's concern. Shows exactly where the held money goes before anything is sent. */
+function SettleDispute({ job: j }: { job: Job }) {
+  const { state, dispatch } = useApp();
+  const [outcome, setOutcome] = useState<DisputeOutcome | null>(null);
+  const [share, setShare] = useState('');
+  const [note, setNote] = useState('');
+  const a = j.artisanId ? state.users[j.artisanId] : undefined;
+  const c = state.users[j.clientId];
+  const d = j.dispute;
+  const canResume = !!d && d.from !== 'not_as_described' && d.from !== 'no_show';
+  const options = OUTCOMES.filter((o) => (o.key === 'resume' ? canResume : o.key === 'client' || !!a));
+  const shareN = Number(share.replace(/[^0-9]/g, '')) || 0;
+  const sp = outcome && outcome !== 'resume' ? disputeSplit(j, outcome, shareN) : null;
+  const onTheWay = j.supply?.orders.some((o) => o.status === 'dispatched');
+  const first = (n?: string) => (n ? n.split(' ')[0] : '');
+  const settle = () => {
+    if (!outcome) return;
+    const parts = sp ? [sp.artisan ? `pay ${formatNaira(sp.artisan)} to ${a?.name}` : '', sp.clientRefund ? `refund ${formatNaira(sp.clientRefund)} to ${c.name}` : ''].filter(Boolean) : [];
+    const msg = sp ? `Settle: ${parts.join(' and ')}? This can't be undone.` : 'Let the job continue?';
+    if (confirm(msg)) dispatch({ type: 'resolveDispute', jobId: j.id, outcome, artisanShare: shareN, note }, 'Settled. Both sides have been told.');
+  };
+  return (
+    <div className="focus bad">
+      <h4>{c.name.split(' ')[0]} raised a concern{d ? ` ${ago(d.at)}` : ''}</h4>
+      {d ? <p>“{d.reason}”</p> : <p>Raised before reasons were asked for. Call the client to hear what went wrong.</p>}
+      <p className="small m0">Call both people first: {c.name} {c.phone || ''}{a ? ` · ${a.name} ${a.phone || ''}` : ''}. Allyfe holds {formatNaira(j.escrow)} for this job.</p>
+      {onTheWay && <Notice>Materials are on the way. Wait until the client receives or refuses them, then settle.</Notice>}
+      <div className="stack">
+        {options.map((o) => (
+          <button key={o.key} className={'card tier' + (outcome === o.key ? ' on' : '')} onClick={() => setOutcome(o.key)} aria-pressed={outcome === o.key}>
+            <span className="rd" />
+            <span>
+              <b>{o.title}</b>
+              <ul>
+                <li>{o.hint}</li>
+              </ul>
+            </span>
+            <span />
+          </button>
+        ))}
+      </div>
+      {outcome === 'split' && sp && (
+        <>
+          <label className="f" htmlFor="share">
+            What {first(a?.name)} earned, out of the {formatNaira(sp.serviceFee)} service fee
+          </label>
+          <input id="share" inputMode="numeric" placeholder="e.g. 30000" value={share} onChange={(e) => setShare(e.target.value)} />
+        </>
+      )}
+      {sp && (
+        <div className="money">
+          <div>
+            <span>To {a?.name ?? 'the artisan'}{sp.gross ? ` (after ${sp.rate} Allyfe fee)` : ''}</span>
+            <b>{formatNaira(sp.artisan)}</b>
+          </div>
+          <div>
+            <span>Refund to {c.name}</span>
+            <b>{formatNaira(sp.clientRefund)}</b>
+          </div>
+          <div className="small">
+            {sp.unspent > 0 && `Includes ${formatNaira(sp.unspent)} materials money not spent. `}
+            {sp.clientFee > 0 && (sp.keepFee ? `Allyfe keeps the ${formatNaira(sp.clientFee)} client service fee.` : `The ${formatNaira(sp.clientFee)} client service fee is refunded.`)}
+          </div>
+        </div>
+      )}
+      {outcome && (
+        <>
+          <textarea placeholder="Reason both sides will see, e.g. Spoke to both: two rows of tiles must be redone, so half the fee is paid." value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
+          <button className="btn primary" disabled={note.trim().length < 10 || !!onTheWay || (outcome === 'split' && !(shareN > 0 && sp && shareN < sp.serviceFee))} onClick={settle}>
+            {outcome === 'resume' ? 'Let the job continue' : 'Settle and send the money'}
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 

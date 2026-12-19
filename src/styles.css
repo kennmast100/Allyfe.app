@@ -676,3 +676,6 @@ button.sq.zoomable { position: relative; padding: 0; border: 0; cursor: zoom-in;
 .vphoto img, .vphoto svg, .vphoto a > * { width: 100%; height: 100%; object-fit: cover; display: block; }
 .vphoto .vmissing { display: grid; place-items: center; color: #6b7280; font-size: 13px; }
 .focus ul { margin: 0; padding-left: 18px; }
+.concern-form { display: grid; gap: 8px; flex-basis: 100%; }
+.row:has(.concern-form) { flex-wrap: wrap; }
+.row:has(.concern-form) > :not(.concern-form) { display: none; }
