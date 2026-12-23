@@ -38,6 +38,7 @@ function Brand({ small }: { small?: boolean }) {
 function Welcome({ onSignin, onSignup }: { onSignin: () => void; onSignup: () => void }) {
   const { env, state, auth, toast } = useApp();
   const [showDemo, setShowDemo] = useState(false);
+  const [opening, setOpening] = useState<string | null>(null);
   return (
     <div className="signin">
       <Brand />
@@ -72,9 +73,13 @@ function Welcome({ onSignin, onSignup }: { onSignin: () => void; onSignup: () =>
                 return (
                   <button
                     key={d.id}
-                    className="card person-row"
+                    className={'card person-row' + (opening === d.id ? ' busy' : '')}
+                    disabled={!!opening}
+                    aria-busy={opening === d.id}
                     onClick={async () => {
+                      setOpening(d.id);
                       const r = await auth.demo(u.id);
+                      setOpening(null);
                       if (!r.ok) toast(r.error);
                     }}
                   >
@@ -134,6 +139,7 @@ function CodeStep({ phone, purpose, demoCode: firstCode, onVerified, onChangeNum
   const [demoCode, setDemoCode] = useState(firstCode);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resending, setResending] = useState(false);
   const [wait, setWait] = useState(30);
   useEffect(() => {
     if (wait <= 0) return;
@@ -184,15 +190,17 @@ function CodeStep({ phone, purpose, demoCode: firstCode, onVerified, onChangeNum
       </button>
       <button
         className="link small mt10 center-block"
-        disabled={wait > 0}
+        disabled={wait > 0 || resending}
         onClick={async () => {
+          setResending(true);
           const r = await auth.start(phone, purpose);
+          setResending(false);
           if (!r.ok) return setErr(r.error);
           setDemoCode(r.demoCode);
           setWait(30);
         }}
       >
-        {wait > 0 ? `Resend code in ${wait}s` : 'Resend code'}
+        {resending ? 'Sending a new code…' : wait > 0 ? `Resend code in ${wait}s` : 'Resend code'}
       </button>
     </>
   );

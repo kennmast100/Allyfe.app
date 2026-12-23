@@ -696,3 +696,19 @@ button.sq.zoomable { position: relative; padding: 0; border: 0; cursor: zoom-in;
 .days-input .btn.sm { width: 44px; height: 44px; padding: 0; font-size: 20px; line-height: 1; }
 .days-input input { width: 72px; height: 44px; padding: 0; margin: 0; font-size: 17px; }
 .days-input span { font-weight: 600; }
+
+/* Every tap shows straight away: no double-tap-zoom delay, and a pressed look the moment a finger lands,
+   before the next screen has finished drawing. */
+button, a, label, select, summary, [role='button'], [role='tab'] { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button, .card, [role='button'] { transition: transform 0.08s ease, filter 0.08s ease, opacity 0.08s ease; }
+button:not(:disabled):active, a:active, label.photo-in:active, [role='button']:active { transform: scale(0.97); filter: brightness(0.92); }
+.btn:not(:disabled):active { transform: scale(0.97); filter: brightness(0.88); }
+.card:not(:disabled):active { transform: scale(0.985); }
+.nav button:active { transform: scale(0.9); }
+.link:not(:disabled):active { transform: none; opacity: 0.6; }
+.busy, [aria-busy='true'] { opacity: 0.65; cursor: progress; }
+.btn:disabled { cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  button, .card, [role='button'] { transition: none; }
+  button:not(:disabled):active, .btn:not(:disabled):active, .card:not(:disabled):active, .nav button:active { transform: none; }
+}
