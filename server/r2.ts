@@ -105,6 +105,12 @@ const MEDIA_TYPES: Record<string, { ext: string; max: number }> = {
   'video/mp4': { ext: 'mp4', max: 6 * 1024 * 1024 },
   'video/webm': { ext: 'webm', max: 6 * 1024 * 1024 },
   'video/quicktime': { ext: 'mov', max: 6 * 1024 * 1024 },
+  // Voice notes: about 2 minutes from the phone's recorder.
+  'audio/webm': { ext: 'webm', max: 3 * 1024 * 1024 },
+  'audio/mp4': { ext: 'm4a', max: 3 * 1024 * 1024 },
+  'audio/ogg': { ext: 'ogg', max: 3 * 1024 * 1024 },
+  'audio/mpeg': { ext: 'mp3', max: 3 * 1024 * 1024 },
+  'audio/aac': { ext: 'aac', max: 3 * 1024 * 1024 },
 };
 
 export class MediaError extends Error {}
@@ -117,10 +123,11 @@ export function parseDataUrl(s: string): { type: string; bytes: Buffer } {
   if (!m) throw new MediaError('That file could not be read. Try another photo.');
   const type = m[1].toLowerCase();
   const spec = MEDIA_TYPES[type];
-  if (!spec) throw new MediaError('Only JPG, PNG or WebP photos and MP4, WebM or MOV videos can be uploaded.');
+  if (!spec) throw new MediaError(type.startsWith('audio/') ? "This phone's voice recording can't be used. Type the details instead." : 'Only JPG, PNG or WebP photos and MP4, WebM or MOV videos can be uploaded.');
   const bytes = Buffer.from(m[2], 'base64');
   if (!bytes.length) throw new MediaError('That file is empty.');
-  if (bytes.length > spec.max) throw new MediaError(type.startsWith('video/') ? 'That video is too large. Keep it under 20 seconds.' : 'That photo is too large. Try a smaller one.');
+  if (bytes.length > spec.max)
+    throw new MediaError(type.startsWith('video/') ? 'That video is too large. Keep it under 20 seconds.' : type.startsWith('audio/') ? 'That voice note is too long. Keep it under 2 minutes.' : 'That photo is too large. Try a smaller one.');
   return { type, bytes };
 }
 
@@ -132,7 +139,7 @@ function mediaSlots(action: Record<string, any>): Slot[] {
   const many = (arr: any, folder: string): Slot[] => (Array.isArray(arr) ? arr.map((_, i) => ({ get: () => arr[i], set: (v: string) => (arr[i] = v), private: false, folder })) : []);
   switch (action.type) {
     case 'postJob':
-      return many(action.draft?.media, 'jobs');
+      return [...many(action.draft?.media, 'jobs'), ...one(action.draft, 'voiceNote', 'voice')];
     case 'addApprentice':
       return one(action, 'photo', 'apprentices');
     case 'addVerificationFile':

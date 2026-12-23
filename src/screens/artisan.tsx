@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Avatar, Icon, Picture } from '../components/art';
 import { BackBar, Calendar, Empty, Journey, MapLink, MediaInput, Notice, PersonRow, SimButton, StatusTag, TopBar, dayLabel, ago, timeAgo } from '../components/ui';
 import { VERIFICATION_ITEMS } from '../domain/actions';
+import { VoiceNote } from '../components/voice';
 import {
   CLOSED_STATUSES,
   MATERIALS,
@@ -20,6 +21,9 @@ import {
   paidOut,
   autoReleaseAt,
   earliestWorkDay,
+  busyWith,
+  MAX_WORK_DAYS,
+  workEndDay,
 } from '../domain/rules';
 import type { Artisan, Bid, Job, QuoteLine } from '../domain/types';
 import { useApp } from '../store/store';
@@ -31,9 +35,11 @@ const firstName = (n: string) => n.split(' ')[0];
 function useArtisanJobs() {
   const { state, user } = useApp();
   const me = user as Artisan;
+  const current = busyWith(state.jobs, me.id);
   const open = state.jobs.filter(
     (j) =>
       j.status === 'open' &&
+      (!current || j.invitedArtisanId === me.id) &&
       j.city === me.city &&
       (j.invitedArtisanId ? j.invitedArtisanId === me.id : me.categories.includes(j.category)) &&
       !j.noShows.some((x) => x.artisanId === me.id) &&
@@ -41,7 +47,7 @@ function useArtisanJobs() {
   );
   const bids = state.jobs.filter((j) => j.bids.some((b) => b.artisanId === me.id) && j.artisanId !== me.id);
   const mine = state.jobs.filter((j) => j.artisanId === me.id);
-  return { me, open, bids, mine };
+  return { me, open, bids, mine, current };
 }
 
 /** Jobs where today is the start day and the artisan hasn't started yet. */
@@ -175,7 +181,8 @@ function JobRec({ job: j }: { job: Job }) {
           <Icon name="pin" size={12} className="orange" />
           {client.area.split(',')[0]} · {j.tier}
         </div>
-        <p className="small m0 clamp2">{j.desc}</p>
+        {j.voiceNote && <p className="small m0 orange">🎙 Voice note from the client</p>}
+        {j.desc && <p className="small m0 clamp2">{j.desc}</p>}
         <div className="chips mt4">
           <span className="chip">{j.category}</span>
           {j.invitedArtisanId && <span className="chip hot">Requested you</span>}
@@ -212,7 +219,7 @@ function MyJobCard({ job: j }: { job: Job }) {
 /* ---------------- Jobs board ---------------- */
 export function ArtisanJobs({ tab = 'new' }: { tab?: 'new' | 'bids' | 'mine' }) {
   const { go } = useApp();
-  const { me, open, bids, mine } = useArtisanJobs();
+  const { me, open, bids, mine, current } = useArtisanJobs();
   const [t, setT] = useState(tab);
   return (
     <>
@@ -236,6 +243,15 @@ export function ArtisanJobs({ tab = 'new' }: { tab?: 'new' | 'bids' | 'mine' }) 
           <p className="sub">
             {me.trade} jobs in {me.city}. Read each one carefully, then send your quotation.
           </p>
+          {current && (
+            <Notice tone="info" icon="i">
+              You're working on{' '}
+              <button className="link" onClick={() => go({ name: 'job', jobId: current.id })}>
+                “{current.title}”
+              </button>
+              . New jobs show again when it's done, so you can concentrate. Clients who ask for you personally can still get a quotation.
+            </Notice>
+          )}
           {me.verification.status !== 'verified' && (
             <Notice>
               Finish{' '}
@@ -249,7 +265,7 @@ export function ArtisanJobs({ tab = 'new' }: { tab?: 'new' | 'bids' | 'mine' }) 
             {open.map((j) => (
               <JobRec key={j.id} job={j} />
             ))}
-            {!open.length && <Empty title="No new jobs">We'll alert you when a client posts in your trade.</Empty>}
+            {!open.length && <Empty title="No new jobs">{current ? 'Finish your current job to see new ones.' : "We'll alert you when a client posts in your trade."}</Empty>}
           </div>
         </>
       )}
@@ -485,8 +501,10 @@ export function QuoteForm({ jobId }: { jobId: string }) {
   const [day, setDay] = useState<string[]>(j?.preferredDays.slice(0, 1) ?? []);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [days, setDays] = useState('1');
   if (!j) return <BackBar />;
   const catalog = MATERIALS[j.category];
+  const workDays = Math.round(Number(days.replace(/[^\d]/g, ''))) || 0;
   const num = (v: string) => Number(v.replace(/[^\d]/g, '')) || 0;
   const add = (l: QuoteLine) => {
     const i = lines.findIndex((x) => x.key === l.key);
@@ -507,6 +525,7 @@ export function QuoteForm({ jobId }: { jobId: string }) {
           ? `${j.title}. Set your workmanship for the whole job, including your cleaning supplies.`
           : `${j.title}. List the materials and quantities you need with their spec, then set your workmanship. Market vendors add today's prices for the materials, so you don't price them.`}
       </p>
+      {j.voiceNote && <VoiceNote src={j.voiceNote} />}
 
       {noMaterials ? (
         <Notice tone="info" icon="i">
@@ -655,10 +674,31 @@ export function QuoteForm({ jobId }: { jobId: string }) {
         </>
       )}
 
+      <label className="f" htmlFor="qdays">
+        How many days will the work take?
+      </label>
+      <div className="days-input">
+        <button className="btn secondary sm" onClick={() => setDays(String(Math.max(1, workDays - 1)))} aria-label="One day less" disabled={workDays <= 1}>
+          −
+        </button>
+        <input id="qdays" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value.replace(/[^\d]/g, '').slice(0, 2))} aria-describedby="qdays-hint" />
+        <button className="btn secondary sm" onClick={() => setDays(String(Math.min(MAX_WORK_DAYS, workDays + 1)))} aria-label="One day more" disabled={workDays >= MAX_WORK_DAYS}>
+          +
+        </button>
+        <span>day{workDays === 1 ? '' : 's'}</span>
+      </div>
+      <p className="small mt6" id="qdays-hint">
+        {day[0] && workDays >= 1
+          ? workDays === 1
+            ? `Start and finish on ${dayLabel(day[0])}.`
+            : `From ${dayLabel(day[0])} to about ${dayLabel(workEndDay(day[0], workDays))}. The client sees this before accepting.`
+          : 'Counted from the start day. The client sees this before accepting.'}
+      </p>
+
       <label className="f" htmlFor="qmsg">
         Message to the client <em>(optional)</em>
       </label>
-      <textarea id="qmsg" placeholder="What's included, how long it will take, anything the client should prepare…" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={600} />
+      <textarea id="qmsg" placeholder="What's included, anything the client should prepare…" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={600} />
 
       <div className="card money mt14">
         {!noMaterials && <div>
@@ -676,10 +716,10 @@ export function QuoteForm({ jobId }: { jobId: string }) {
       <button
         className="btn primary mt14"
         onClick={() => {
-          if (dispatch({ type: 'submitBid', jobId: j.id, bid: { lines, serviceFee, day: day[0] ?? '', message } }, 'Bid sent.')) go({ name: 'applied', jobId: j.id });
+          if (dispatch({ type: 'submitBid', jobId: j.id, bid: { lines, serviceFee, day: day[0] ?? '', message, days: workDays } }, 'Bid sent.')) go({ name: 'applied', jobId: j.id });
         }}
       >
-        Send quotation · {formatNaira(serviceFee)} workmanship
+        Send quotation · {formatNaira(serviceFee)} · {workDays || '?'} day{workDays === 1 ? '' : 's'}
       </button>
     </>
   );
@@ -709,7 +749,7 @@ export function Applied({ jobId }: { jobId: string }) {
       </p>
       <div className="card">
         <b>{j.title}</b>
-        <div className="small mb8">Start day: {dayLabel(b.day)}{b.newDay ? ' · new day you suggested' : ''}</div>
+        <div className="small mb8">Start day: {dayLabel(b.day)}{b.newDay ? ' · new day you suggested' : ''}{b.days ? ` · ${b.days} day${b.days > 1 ? 's' : ''} of work` : ''}</div>
         <QuoteTable lines={b.lines} serviceFee={b.serviceFee} tier={j.tier} />
         {b.message && <p className="t13 m6">“{b.message}”</p>}
       </div>

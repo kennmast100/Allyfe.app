@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DomainError, SYSTEM_USER, reduce, systemTick, type Action, type BidDraft, type JobDraft } from './actions';
 import { fixtureState } from './fixtures';
 import { viewFor } from './view';
-import { addRating, billableMaterials, combineOffers, journeyIndex, journeySteps, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed } from './rules';
+import { addRating, billableMaterials, combineOffers, journeyIndex, journeySteps, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed, workEndDay } from './rules';
 import type { AppState, Artisan, Job } from './types';
 
 // Monday 2 Nov 2026, 09:00 local time.
@@ -1268,5 +1268,59 @@ describe('admin settles a concern', () => {
     const f = finished();
     const s = settle(f.s, f.job.id, 'resume');
     expect(J(s, f.job.id)).toMatchObject({ status: 'awaiting_client', escrow: 21000, awaitingSince: clock });
+  });
+});
+
+describe('artisans concentrate on one job at a time', () => {
+  it('hides new jobs from an artisan who is working, and refuses their quotations, except when a client asks for them personally', () => {
+    let { s } = awarded(); // Ibrahim is now hired by Kenneth
+    s = as(s, 'c-ada', { type: 'postJob', draft: draft({ title: 'Kitchen tap' }) });
+    const tap = s.jobs[0];
+    expect((s.alerts['a-ibrahim'] ?? []).some((a) => a.jobId === tap.id)).toBe(false);
+    expect(s.alerts['a-david'].some((a) => a.jobId === tap.id)).toBe(true);
+    expect(viewFor(s, 'a-ibrahim').jobs.some((j) => j.id === tap.id)).toBe(false);
+    expect(viewFor(s, 'a-david').jobs.some((j) => j.id === tap.id)).toBe(true);
+    expect(() => as(s, 'a-ibrahim', { type: 'submitBid', jobId: tap.id, bid: bid() })).toThrow(/Finish “Fix leaking shower/);
+    s = as(s, 'c-ada', { type: 'postJob', draft: draft({ title: 'Outside tap', invitedArtisanId: 'a-ibrahim' }) });
+    const asked = s.jobs[0];
+    expect(viewFor(s, 'a-ibrahim').jobs.some((j) => j.id === asked.id)).toBe(true);
+    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: asked.id, bid: bid() });
+    expect(J(s, asked.id).bids[0].artisanId).toBe('a-ibrahim');
+  });
+
+  it("withdraws the artisan's other quotations when they are hired, and tells those clients", () => {
+    let { s, job } = posted();
+    s = as(s, 'c-ada', { type: 'postJob', draft: draft({ title: 'Kitchen tap' }) });
+    const tap = s.jobs[0];
+    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid() }, { type: 'submitBid', jobId: tap.id, bid: bid() });
+    s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: J(s, job.id).bids[0].id });
+    expect(J(s, tap.id).bids[0].status).toBe('declined');
+    expect(s.alerts['c-ada'][0].text).toMatch(/Ibrahim Sani took another job/);
+    expect(() => as(s, 'c-ada', { type: 'acceptBid', jobId: tap.id, bidId: J(s, tap.id).bids[0].id })).toThrow(/no longer available/);
+  });
+});
+
+describe('how long the work takes', () => {
+  it('keeps the number of days on the quotation and tells the client', () => {
+    let { s, job } = posted();
+    expect(() => as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ days: 0 }) })).toThrow(/1 to 60/);
+    expect(() => as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ days: 61 }) })).toThrow(/1 to 60/);
+    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ days: 3 }) });
+    expect(s.jobs[0].bids[0].days).toBe(3);
+    expect(s.alerts['c-kenneth'][0].text).toMatch(/3 days of work/);
+    expect(workEndDay(WED, 3)).toBe('2026-11-06');
+    expect(workEndDay(WED, 1)).toBe(WED);
+  });
+});
+
+describe('voice notes', () => {
+  const voice = 'data:audio/webm;base64,GkXfo0AgQoaBAUL3gQFC8oEEQvOBCEKC';
+  it('lets the client explain the job in a voice note instead of a long description', () => {
+    at(T0);
+    expect(() => as(fixtureState(T0), 'c-kenneth', { type: 'postJob', draft: draft({ desc: 'Shower' }) })).toThrow(/more detail/);
+    const s = as(fixtureState(T0), 'c-kenneth', { type: 'postJob', draft: draft({ desc: '', voiceNote: voice }) });
+    expect(s.jobs[0]).toMatchObject({ voiceNote: voice, desc: '' });
+    expect(viewFor(s, 'a-ibrahim').jobs.find((j) => j.id === s.jobs[0].id)?.voiceNote).toBe(voice);
+    expect(() => as(fixtureState(T0), 'c-kenneth', { type: 'postJob', draft: draft({ voiceNote: 'https://evil.example/x.exe' }) })).toThrow(/voice note/);
   });
 });

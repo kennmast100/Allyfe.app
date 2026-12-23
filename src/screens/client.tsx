@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { VoiceNote, VoiceNoteInput } from '../components/voice';
 import { Avatar, CategoryIcon, HouseArt, Icon, Picture } from '../components/art';
 import { BackBar, Calendar, Empty, Journey, Lightbox, LocationButton, MapLink, MediaInput, Notice, PersonRow, SimButton, Stars, StatusTag, TopBar, VTick, dayLabel, timeAgo } from '../components/ui';
 import { isVideo } from '../components/media';
@@ -32,6 +33,7 @@ import {
   roleInfo,
   serviceName,
   autoReleaseAt,
+  workEndDay,
 } from '../domain/rules';
 import type { Artisan, Bid, Category, Job, QuoteLine, Tier } from '../domain/types';
 import { useApp } from '../store/store';
@@ -396,7 +398,7 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
 
   const next = () => {
     if (step === 2 && !d.title.trim()) return setErr('Add a short job title so artisans know what you need.');
-    if (step === 2 && descLen < MIN_DESCRIPTION) return setErr(`Add more detail (at least ${MIN_DESCRIPTION} characters) so artisans can quote accurately.`);
+    if (step === 2 && !d.voiceNote && descLen < MIN_DESCRIPTION) return setErr(`Add more detail (at least ${MIN_DESCRIPTION} characters), or record a voice note, so artisans can quote accurately.`);
     if (step === 2 && !d.addr.trim()) return setErr('Add the address where the work will happen.');
     if (step === 3 && !d.preferredDays.length) return setErr('Pick at least one day.');
     setStep(step + 1);
@@ -461,7 +463,7 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
                 For <b>{invited.name}</b>.{' '}
               </>
             )}
-            Be specific. Artisans list the materials and set their workmanship from what you write here; market vendors then price the materials.
+            Be specific. Artisans list the materials and set their workmanship from what you write or say here; market vendors then price the materials.
           </p>
           <div className="chosen-cat">
             <CategoryIcon cat={d.category} /> <b>{d.category}</b>
@@ -487,8 +489,14 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
             Details <em>(be very specific)</em>
           </label>
           <div className="hint-box">Include: {PROMPTS[d.category]}</div>
-          <textarea id="fdesc" className="tall" value={d.desc} onChange={(e) => set({ desc: e.target.value })} maxLength={1500} placeholder="Write the details here…" />
-          <div className={'small tr ' + (descLen >= MIN_DESCRIPTION ? 'good-ink' : '')}>{descLen >= MIN_DESCRIPTION ? '✓ Good detail' : `${MIN_DESCRIPTION - descLen} more characters needed`}</div>
+          <textarea id="fdesc" className="tall" value={d.desc} onChange={(e) => set({ desc: e.target.value })} maxLength={1500} placeholder={d.voiceNote ? 'Optional with a voice note: add sizes or anything easier to write…' : 'Write the details here…'} />
+          <div className={'small tr ' + (descLen >= MIN_DESCRIPTION || d.voiceNote ? 'good-ink' : '')}>
+            {descLen >= MIN_DESCRIPTION ? '✓ Good detail' : d.voiceNote ? '✓ Voice note added' : `${MIN_DESCRIPTION - descLen} more characters needed, or record a voice note`}
+          </div>
+          <label className="f">
+            Or explain it in a voice note <em>(up to 2 minutes, any language)</em>
+          </label>
+          <VoiceNoteInput value={d.voiceNote} onChange={(voiceNote) => (setD((x) => ({ ...x, voiceNote })), setErr(''))} />
           <label className="f" htmlFor="faddr">
             Address <em>(shared only with the artisan you accept and Allyfe's delivery team)</em>
           </label>
@@ -777,11 +785,13 @@ export function JobHeader({ job: j, artisanView }: { job: Job; artisanView?: boo
 /** Full-screen view of a job's photos and videos, with next/previous when there are several. */
 export function JobDetails({ job: j, hideAddress }: { job: Job; hideAddress?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
+  const workDays = j.bids.find((b) => b.id === j.acceptedBidId)?.days ?? 0;
   return (
     <>
       <h3>Job details</h3>
       <div className="card">
-        <p className="t13 m0 pre">{j.desc}</p>
+        {j.desc && <p className="t13 m0 pre">{j.desc}</p>}
+        {j.voiceNote && <VoiceNote src={j.voiceNote} />}
         {j.media.length > 0 && (
           <>
             <div className="grid3 mt10">
@@ -801,6 +811,14 @@ export function JobDetails({ job: j, hideAddress }: { job: Job; hideAddress?: bo
         <dl className="summary">
           <dt>{j.scheduledDay ? 'Scheduled' : "Client's days"}</dt>
           <dd>{j.scheduledDay ? dayLabel(j.scheduledDay) : j.preferredDays.map(dayLabel).join(', ')}</dd>
+          {j.scheduledDay && workDays > 1 && (
+            <>
+              <dt>Work takes</dt>
+              <dd>
+                {workDays} days · until about {dayLabel(workEndDay(j.scheduledDay, workDays))}
+              </dd>
+            </>
+          )}
           <dt>Address</dt>
           <dd>
             {hideAddress ? `${j.city} · shared once your bid is accepted` : fullAddress(j)}
@@ -1133,6 +1151,7 @@ function BidRow({ bid: b, job }: { bid: Bid; job: Job }) {
         </b>
         <div className="small">
           <Stars rating={a.rating} count={a.ratingCount} /> · {dayLabel(b.day)}
+          {b.days ? ` · ${b.days} day${b.days > 1 ? 's' : ''}` : ''}
           {b.newDay && <span className="tag warn xs" style={{ marginLeft: 6 }}>New day</span>}
           {b.askedDay && <span className="tag grey xs" style={{ marginLeft: 6 }}>You asked for {dayLabel(b.askedDay)}</span>}
         </div>
@@ -1170,6 +1189,17 @@ export function BidReview({ jobId, bidId }: { jobId: string; bidId: string }) {
           Comes on <b className="ink">{dayLabel(b.day)}</b>
           {b.newDay && <span className="tag warn xs" style={{ marginLeft: 6 }}>New day</span>}
         </div>
+        {b.days ? (
+          <div className="small mt4">
+            Takes <b className="ink">{b.days} day{b.days > 1 ? 's' : ''}</b>
+            {b.days > 1 ? (
+              <>
+                {' '}
+                · finishes about <b className="ink">{dayLabel(workEndDay(b.day, b.days))}</b>
+              </>
+            ) : ' · done the same day'}
+          </div>
+        ) : null}
         {b.message && <p className="t13 m6">“{b.message}”</p>}
       </div>
       {b.newDay && (

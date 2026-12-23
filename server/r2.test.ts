@@ -95,3 +95,20 @@ describe('media store', () => {
     await expect(m.ingest({ type: 'createPost', image: JPEG } as any, 'a-emeka')).rejects.toThrow(/R2 upload failed: 403/);
   });
 });
+
+describe('voice notes', () => {
+  it('stores a job voice note and refuses one that is too long or not audio', async () => {
+    const puts: string[] = [];
+    const store = createMediaStore(
+      { accountId: 'acc', accessKeyId: 'k', secretAccessKey: 's', publicBucket: 'pub', privateBucket: 'priv', publicUrl: 'https://media.allyfe.app' },
+      { fetch: (async (url: string) => (puts.push(String(url)), new Response('', { status: 200 }))) as unknown as typeof fetch },
+    );
+    const draft = { media: [], voiceNote: 'data:audio/mp4;base64,' + Buffer.from('x'.repeat(2000)).toString('base64') };
+    const out = await store.ingest({ type: 'postJob', draft }, 'c-1');
+    expect(out.draft.voiceNote).toMatch(/^https:\/\/media\.allyfe\.app\/voice\/\d{4}\/\d{2}\/.+\.m4a$/);
+    expect(puts[0]).toMatch(/\/pub\/voice\//);
+    const big = 'data:audio/webm;base64,' + Buffer.alloc(4 * 1024 * 1024).toString('base64');
+    await expect(store.ingest({ type: 'postJob', draft: { media: [], voiceNote: big } }, 'c-1')).rejects.toThrow(/under 2 minutes/);
+    await expect(store.ingest({ type: 'postJob', draft: { media: [], voiceNote: 'data:audio/x-wav;base64,AAAA' } }, 'c-1')).rejects.toThrow(MediaError);
+  });
+});

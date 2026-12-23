@@ -1,5 +1,5 @@
 import { vendorServes } from './actions';
-import { normalizePhone, supplyNeed } from './rules';
+import { busyWith, normalizePhone, supplyNeed } from './rules';
 import type { AppState, Artisan, Bid, Job, Supply, User } from './types';
 
 /**
@@ -83,6 +83,7 @@ export function viewFor(state: AppState, userId: string | null, alwaysShow: read
       if (t.jobId) ticketJobs.add(t.jobId);
     }
 
+  const meBusy = me?.role === 'artisan' && !!busyWith(state.jobs, me.id);
   for (const j of state.jobs) {
     const sp = j.supply;
     if (me?.role === 'client' && j.clientId === me.id) {
@@ -100,7 +101,8 @@ export function viewFor(state: AppState, userId: string | null, alwaysShow: read
         continue;
       }
       const bidOn = j.bids.some((b) => b.artisanId === me.id);
-      const canSee = j.status === 'open' && j.city === me.city && (j.invitedArtisanId ? j.invitedArtisanId === me.id : me.categories.includes(j.category));
+      // While they are working on a job they see only jobs a client sent to them personally.
+      const canSee = j.status === 'open' && j.city === me.city && (j.invitedArtisanId ? j.invitedArtisanId === me.id : !meBusy && me.categories.includes(j.category));
       if (bidOn || canSee) {
         // A job they might take or have bid on: the work, but not the address, other bids or the money trail.
         jobs.push({ ...j, addr: '', geo: undefined, bids: j.bids.map((b) => (b.artisanId === me.id ? b : hiddenBid(b))), history: j.history.slice(0, 1), escrow: 0, supply: undefined });

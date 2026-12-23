@@ -1,4 +1,4 @@
-import type { AppState, Allocation, Artisan, Category, City, GeoPoint, Job, SupportTicket, SupportTopic, OfferItem, PurchaseOrder, QuoteLine, Supply, SupplyLine, SupplyOffer, Tier } from './types';
+import type { AppState, Allocation, Artisan, Category, City, GeoPoint, Job, JobStatus, SupportTicket, SupportTopic, OfferItem, PurchaseOrder, QuoteLine, Supply, SupplyLine, SupplyOffer, Tier } from './types';
 
 export type ServiceGroup = 'Home services' | 'Lifestyle essentials';
 export const SERVICE_GROUPS: ServiceGroup[] = ['Home services', 'Lifestyle essentials'];
@@ -144,6 +144,21 @@ export function earliestWorkDay(postedAt: number): string {
   while (d.getTime() < postedAt + SCHEDULE_LEAD_HOURS * 3600_000) d.setDate(d.getDate() + 1);
   return dayKey(d);
 }
+
+/** The day `days` work days after `start` (inclusive): a 3-day job from Monday ends on Wednesday. */
+export const workEndDay = (start: string, days: number) => {
+  const d = parseDay(start);
+  d.setDate(d.getDate() + Math.max(1, days) - 1);
+  return dayKey(d);
+};
+/** Most days one quotation may take. */
+export const MAX_WORK_DAYS = 60;
+/** Job stages during which the hired artisan is busy with it: they see no new jobs until it is done. */
+export const ACTIVE_WORK: JobStatus[] = ['awarded', 'materials_on_the_way', 'ready', 'in_progress', 'supervisor_check', 'awaiting_client'];
+/** The job an artisan is working on now, if any. */
+export const busyWith = (jobs: Job[], artisanId: string) => jobs.find((j) => j.artisanId === artisanId && ACTIVE_WORK.includes(j.status));
+/** A voice note is a recording from the phone (data URL) or one already stored on Allyfe's media server. */
+export const isAudio = (v: unknown): v is string => typeof v === 'string' && (/^data:audio\/[a-z0-9.+-]+;base64,/.test(v) || /^https:\/\/\S+\.(webm|m4a|mp4|ogg|mp3|aac)$/i.test(v));
 
 /** True when `now` falls on or after the scheduled day. */
 export const isOnOrAfterDay = (day: string, now: number) => dayKey(new Date(now)) >= day;

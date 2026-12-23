@@ -144,6 +144,8 @@ export type Bid = {
   /** The client asks for this day instead. The artisan agrees, suggests another day, or keeps theirs. */
   askedDay?: string;
   message: string;
+  /** How many days the work takes from the start day (older quotations may not have it). */
+  days?: number;
   status: BidStatus;
   at: number;
 };
@@ -277,6 +279,8 @@ export type Job = {
   /** Days the client can host the work. Each is at least 24 hours after posting. */
   preferredDays: string[];
   media: ImageRef[];
+  /** The client explains the job in a voice note (recorded on the phone). */
+  voiceNote?: string;
   status: JobStatus;
   bids: Bid[];
   invitedArtisanId?: string;

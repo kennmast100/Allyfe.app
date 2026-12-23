@@ -22,6 +22,9 @@ import {
   bidCharge,
   catalogItem,
   completionSplit,
+  busyWith,
+  isAudio,
+  MAX_WORK_DAYS,
   disputeSplit,
   type DisputeOutcome,
   customKey,
@@ -56,6 +59,8 @@ export type JobDraft = {
   tier: Tier;
   preferredDays: string[];
   media: ImageRef[];
+  /** A recorded voice note explaining the job. With one, the written details can be short. */
+  voiceNote?: string;
   honest: boolean;
   invitedArtisanId?: string;
   specialisation?: string;
@@ -63,7 +68,7 @@ export type JobDraft = {
   geo?: GeoPoint;
 };
 
-export type BidDraft = { lines: QuoteLine[]; serviceFee: number; day: string; message: string };
+export type BidDraft = { lines: QuoteLine[]; serviceFee: number; day: string; message: string; /** How many days the work takes from the start day. */ days?: number };
 
 /** Everything a new account fills in. The phone number comes from the verified code, never from this form. */
 export type SignupProfile =
@@ -325,7 +330,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     return c;
   };
   const artisansFor = (j: Job) =>
-    Object.values(s.users).filter((u): u is Artisan => u.role === 'artisan' && artisanQualifies(u, j) && !j.noShows.some((x) => x.artisanId === u.id));
+    Object.values(s.users).filter((u): u is Artisan => u.role === 'artisan' && artisanQualifies(u, j) && !j.noShows.some((x) => x.artisanId === u.id) && !busyWith(s.jobs, u.id));
   /** Verified vendors in the job's city who sell that kind of material. */
   const vendorsFor = (j: Job) => Object.values(s.users).filter((u): u is Vendor => u.role === 'vendor' && vendorServes(u, j));
   const supplyOf = (j: Job) => j.supply || fail('This job has no materials to source.');
@@ -579,7 +584,8 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!CATEGORIES.includes(d.category)) fail('Choose the kind of job.');
       if (!tiersFor(d.category).includes(d.tier)) fail(`${serviceName(d.category)} jobs are Basic or Pro. Premium is for building work that a supervisor inspects.`);
       if (!d.title.trim()) fail('Add a short job title so artisans know what you need.');
-      if (d.desc.trim().length < MIN_DESCRIPTION) fail(`Describe the job in more detail (at least ${MIN_DESCRIPTION} characters): sizes, quantities, what is broken and what you want.`);
+      if (d.voiceNote !== undefined && !isAudio(d.voiceNote)) fail('That voice note could not be used. Record it again.');
+      if (!d.voiceNote && d.desc.trim().length < MIN_DESCRIPTION) fail(`Describe the job in more detail (at least ${MIN_DESCRIPTION} characters): sizes, quantities, what is broken and what you want.`);
       if (!d.addr.trim()) fail('Add the address where the work will happen.');
       if (d.geo && !validGeo(d.geo)) fail('That location could not be used. Make sure you are at the job site in Nigeria and try again.');
       if (!d.preferredDays.length) fail('Pick at least one day for the work.');
@@ -588,7 +594,7 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (!d.honest) fail('Tick the box to confirm your description is truthful.');
       const j: Job = {
         id: id('j'), ref: CITY_CODE[c.city] + '-' + (4200 + s.seq), clientId: c.id, city: c.city, title: d.title.trim(), desc: d.desc.trim(), addr: d.addr.trim(), category: d.category, tier: d.tier,
-        preferredDays: d.preferredDays.slice().sort(), media: d.media, status: 'open', bids: [], invitedArtisanId: d.invitedArtisanId,
+        preferredDays: d.preferredDays.slice().sort(), media: d.media, ...(d.voiceNote ? { voiceNote: d.voiceNote } : {}), status: 'open', bids: [], invitedArtisanId: d.invitedArtisanId,
         ...(d.specialisation && JOB_ROLES.find((r) => r.role === d.category)?.specialisations.includes(d.specialisation) ? { specialisation: d.specialisation } : {}),
         escrow: 0, deliveredMaterials: [], noShows: [], history: [], createdAt: now,
         ...(d.geo ? { geo: { lat: +d.geo.lat.toFixed(6), lng: +d.geo.lng.toFixed(6), accuracy: Math.round(d.geo.accuracy), at: d.geo.at } } : {}),
@@ -618,7 +624,11 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (j.noShows.some((x) => x.artisanId === a.id)) fail('You missed this job before, so you cannot bid on it again.');
       if (!artisanQualifies(a, j)) fail(a.city !== j.city ? `This job is in ${j.city}. You can only bid in ${a.city}.` : `${j.tier} jobs need a rating of 4.7★ or more.`);
       if (j.bids.some((b) => b.artisanId === a.id && b.status === 'pending')) fail('You have already bid on this job.');
+      const current = busyWith(s.jobs, a.id);
+      if (current && j.invitedArtisanId !== a.id) fail(`Finish “${current.title}” first. New jobs open up again when it's done; clients who ask for you directly can still get a quotation.`);
       const b = action.bid;
+      const days = b.days === undefined ? undefined : Math.round(b.days);
+      if (days !== undefined && !(days >= 1 && days <= MAX_WORK_DAYS)) fail(`Enter how many days the work takes: 1 to ${MAX_WORK_DAYS}.`);
       if (workmanshipOnly(j.category) && b.lines.length) fail(`${serviceName(j.category)} quotations are workmanship only: you bring your own supplies.`);
       const lines: QuoteLine[] = b.lines.map((l) => {
         const qty = Math.round(l.qty);
@@ -636,8 +646,8 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       // Busy on all the client's days: the artisan may suggest another, with the same 24-hour notice a new job gets.
       const newDay = !j.preferredDays.includes(b.day);
       if (newDay) checkNewDay(b.day);
-      j.bids.push({ id: id('b'), artisanId: a.id, lines, serviceFee: Math.round(b.serviceFee), day: b.day, ...(newDay ? { newDay: true } : {}), message: b.message.trim(), status: 'pending', at: now });
-      alert(j.clientId, `${a.name} sent a quotation for “${j.title}”: ${formatNaira(b.serviceFee)} workmanship${lines.length ? ` and ${lines.length} material${lines.length > 1 ? 's' : ''} for market vendors to price` : ''}.${newDay ? ` They are busy on your days and suggest ${b.day} instead.` : ''}`, j.id);
+      j.bids.push({ id: id('b'), artisanId: a.id, lines, serviceFee: Math.round(b.serviceFee), day: b.day, ...(newDay ? { newDay: true } : {}), message: b.message.trim(), ...(days ? { days } : {}), status: 'pending', at: now });
+      alert(j.clientId, `${a.name} sent a quotation for “${j.title}”: ${formatNaira(b.serviceFee)} workmanship${lines.length ? ` and ${lines.length} material${lines.length > 1 ? 's' : ''} for market vendors to price` : ''}${days ? `, ${days} day${days > 1 ? 's' : ''} of work` : ''}.${newDay ? ` They are busy on your days and suggest ${b.day} instead.` : ''}`, j.id);
       break;
     }
     case 'askDay': {
@@ -683,6 +693,8 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       const b = j.bids.find((x) => x.id === action.bidId) || fail('That bid was withdrawn.');
       if (b.status !== 'pending') fail('That bid is no longer available.');
       if (b.day < today) fail('The day in this bid has passed. Ask for a new bid.');
+      const elsewhere = busyWith(s.jobs, b.artisanId);
+      if (elsewhere && j.invitedArtisanId !== b.artisanId) fail(`${first(b.artisanId)} has since started another job and can't take this one now. Choose another quotation.`);
       // Accepting books the day in the quotation; any day the client asked for and got no answer to is dropped.
       delete b.askedDay;
       const charge = bidCharge(j, b);
@@ -694,6 +706,16 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       j.artisanId = b.artisanId;
       j.acceptedBidId = b.id;
       j.scheduledDay = b.day;
+      // The artisan now concentrates on this job: their quotations on other open jobs are withdrawn,
+      // except where a client asked for them personally.
+      for (const other of s.jobs) {
+        if (other.id === j.id || other.status !== 'open' || other.invitedArtisanId === b.artisanId) continue;
+        const ob = other.bids.find((x) => x.artisanId === b.artisanId && x.status === 'pending');
+        if (!ob) continue;
+        ob.status = 'declined';
+        alert(other.clientId, `${name(b.artisanId)} took another job, so their quotation for “${other.title}” was withdrawn. You can accept another quotation.`, other.id);
+        alert(b.artisanId, `Your quotation for “${other.title}” was withdrawn so you can concentrate on “${j.title}”. New jobs show again when it's done.`, other.id);
+      }
       j.bids.forEach((x) => {
         if (x.id === b.id) x.status = 'accepted';
         else if (x.status === 'pending') {
