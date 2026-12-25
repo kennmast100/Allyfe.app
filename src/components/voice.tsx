@@ -339,7 +339,7 @@ export function VoiceNoteInput({ value, onChange }: { value?: string; onChange: 
         </span>
         <span className="vr-copy">
           <b>{state === 'starting' ? 'Allow the microphone…' : state === 'saving' ? 'Saving your voice note…' : 'Record a voice note'}</b>
-          <span>Explain the job by talking · up to 2 minutes · any language</span>
+          <span>Explain the job in English or Pidgin · up to 2 minutes</span>
         </span>
       </button>
       {err && <p className="vr-err">{err}</p>}
