@@ -1,4 +1,4 @@
-import type { AppState, Apprentice, HistoryEntry, Artisan, Supervisor, Payout, BankDetails, Category, City, Client, GeoPoint, ImageRef, SupportTicket, SupportTopic, Job, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
+import type { AppState, Apprentice, HistoryEntry, Artisan, Supervisor, Payout, BankDetails, Category, City, Client, GeoPoint, ImageRef, SupportTicket, SupportTopic, Job, JobStatus, OfferItem, PurchaseOrder, QuoteLine, Rep, StockItem, Supply, Tier, TxnKind, User, Vendor } from './types';
 import {
   CITIES,
   MIN_DESCRIPTION,
@@ -181,7 +181,11 @@ export type Action =
   /** The ticket's owner or an Allyfe admin: write in a support chat. */
   | { type: 'supportMessage'; ticketId: string; text: string }
   /** The owner or an admin: close a support chat. Writing again reopens it. */
-  | { type: 'resolveTicket'; ticketId: string };
+  | { type: 'resolveTicket'; ticketId: string }
+  /** Any user except an admin: delete their own account. Refused while a job, order or payout is still in progress. */
+  | { type: 'deleteAccount'; confirm: string }
+  /** Admin: pick (or change) the supervisor who inspects a Premium job. */
+  | { type: 'assignSupervisor'; jobId: string; supervisorId: string };
 
 /** Actions that only change this device's session and never go to the server. */
 export const LOCAL_ONLY_ACTIONS: Action['type'][] = ['signIn', 'signOut'];
@@ -211,6 +215,27 @@ export const DEMO_ONLY_ACTIONS: Action['type'][] = ['reset', 'demoStartDay', 'su
  * Pass the same `now` and `nonce` on the phone and the server and new records get the same ids,
  * so the phone can show the result instantly and the server's copy still matches.
  */
+const OPEN_ENDED: JobStatus[] = ['completed', 'refunded', 'cancelled'];
+/** Supervisors who can inspect jobs in a city. */
+export const supervisorsIn = (s: AppState, city: string) => Object.values(s.users).filter((u) => u.role === 'supervisor' && u.city === city && !u.deletedAt);
+/** Why this person can't delete their account yet (empty when they can). */
+export function accountBlockers(s: AppState, userId: string): string[] {
+  const out: string[] = [];
+  const live = s.jobs.filter((j) => !OPEN_ENDED.includes(j.status) && !(j.status === 'open' && j.clientId !== userId));
+  const mine = live.filter(
+    (j) =>
+      j.clientId === userId ||
+      j.artisanId === userId ||
+      j.supervisorId === userId ||
+      j.supply?.repId === userId ||
+      j.supply?.orders.some((o) => o.vendorId === userId && ['issued', 'confirmed', 'dispatched'].includes(o.status)),
+  );
+  if (mine.length) out.push(`Finish or cancel “${mine[0].title}” first${mine.length > 1 ? ` (and ${mine.length - 1} other job${mine.length > 2 ? 's' : ''})` : ''}. Then you can delete your account.`);
+  if ((s.payouts ?? []).some((p) => p.userId === userId && p.status !== 'sent')) out.push('A payment to you is still being sent or has failed. Wait for it, or contact Allyfe through Help, then delete your account.');
+  if ((s.wallets[userId] ?? 0) > 0) out.push('You still have money with Allyfe. Withdraw it from Payments first.');
+  return out;
+}
+
 export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?: string): AppState {
   if (action.type === 'reset') return seedState(now);
   const s: AppState = structuredClone(prev);
@@ -1120,16 +1145,19 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
       if (j.status === 'awaiting_client') j.awaitingSince = now;
       log(j, j.tier === 'Premium' ? 'Work finished · supervisor inspecting' : 'Work finished', a.name);
       alert(j.clientId, `${a.name} has finished “${j.title}”. ${j.tier === 'Premium' ? 'Your Allyfe supervisor is inspecting it.' : 'Check the work and tap Job done to pay them. If you don\'t respond within 3 days, Allyfe pays them automatically.'}`, j.id);
-      if (j.tier === 'Premium')
-        Object.values(s.users)
-          .filter((u) => u.role === 'supervisor' && u.city === j.city)
-          .forEach((u) => alert(u.id, `${a.name} finished “${j.title}” (${j.category}, ${s.users[j.clientId]?.area ?? j.city}). Inspect it before the client pays.`, j.id));
+      if (j.tier === 'Premium') {
+        const assigned = j.supervisorId ? s.users[j.supervisorId] : undefined;
+        const who = assigned && !assigned.deletedAt ? [assigned] : supervisorsIn(s, j.city);
+        who.forEach((u) => alert(u.id, `${a.name} finished “${j.title}” (${j.category}, ${s.users[j.clientId]?.area ?? j.city}). Inspect it before the client pays.`, j.id));
+        if (!who.length) admins().forEach((ad) => alert(ad.id, `“${j.title}” is finished and needs a supervisor, but Allyfe has no supervisor in ${j.city}. Make someone a supervisor there, then assign them.`, j.id));
+      }
       break;
     }
     case 'inspectWork': {
       const sv = meAs('supervisor');
       const j = job(action.jobId);
       if (j.city !== sv.city) fail(`This job is in ${j.city}. You inspect jobs in ${sv.city}.`);
+      if (j.supervisorId && j.supervisorId !== sv.id) fail(`Allyfe gave this job to ${s.users[j.supervisorId]?.name ?? 'another supervisor'}.`);
       expect(j, 'supervisor_check');
       const note = action.note.trim().replace(/\s+/g, ' ').slice(0, 400);
       if (!action.approve && note.length < 10) fail('Tell the artisan what needs fixing (at least 10 characters). The client sees it too.');
@@ -1359,6 +1387,52 @@ export function reduce(prev: AppState, action: Action, now = Date.now(), nonce?:
     }
 
     /* ---------- profile, team & apprentices ---------- */
+    case 'deleteAccount': {
+      const u = me();
+      if (u.role === 'admin') fail('Admin accounts are closed by Allyfe, not from the app.');
+      if (action.confirm.trim().toUpperCase() !== 'DELETE') fail('Type DELETE to confirm.');
+      const blocking = accountBlockers(s, u.id);
+      if (blocking.length) fail(blocking[0]);
+      const wipe = u as User & Record<string, unknown>;
+      wipe.name = 'Deleted user';
+      wipe.phone = '';
+      wipe.area = '';
+      wipe.avatar = { ...u.avatar, photo: undefined };
+      wipe.payoutTo = undefined;
+      wipe.deletedAt = now;
+      if ('bank' in wipe) wipe.bank = '';
+      if ('verification' in wipe && wipe.verification) wipe.verification = { status: 'none', files: {} };
+      if (u.role === 'artisan') Object.assign(wipe, { bio: '', work: [], apprentices: [], teamMembers: [], teamName: undefined, mentors: [] });
+      if (u.role === 'vendor') Object.assign(wipe, { ownerName: '', market: '' });
+      if ('formerArtisan' in wipe) wipe.formerArtisan = undefined;
+      // Their posts and comments leave the feed; their likes and saves go too.
+      s.posts = s.posts.filter((p) => p.authorId !== u.id);
+      for (const p of s.posts) {
+        p.comments = p.comments.filter((c) => c.authorId !== u.id);
+        p.likes = p.likes.filter((id) => id !== u.id);
+      }
+      delete s.favourites[u.id];
+      if (s.saved) delete s.saved[u.id];
+      delete s.alerts[u.id];
+      break;
+    }
+    case 'assignSupervisor': {
+      meAs('admin');
+      const j = job(action.jobId);
+      if (j.tier !== 'Premium') fail('Only Premium jobs have a supervisor.');
+      if (['completed', 'refunded', 'cancelled'].includes(j.status)) fail('This job is closed.');
+      const sv = s.users[action.supervisorId];
+      if (!sv || sv.role !== 'supervisor' || sv.deletedAt) fail('Pick an Allyfe supervisor.');
+      if (sv.city !== j.city) fail(`${sv.name} works in ${sv.city}. This job is in ${j.city}.`);
+      if (j.supervisorId === sv.id) fail(`${sv.name} is already the supervisor on this job.`);
+      const before = j.supervisorId ? s.users[j.supervisorId] : undefined;
+      j.supervisorId = sv.id;
+      log(j, before ? `Supervisor changed from ${before.name} to ${sv.name}` : `${sv.name} assigned as supervisor`, 'Allyfe');
+      alert(sv.id, `You are the Allyfe supervisor for “${j.title}” (${j.category}, ${s.users[j.clientId]?.area ?? j.city}).${j.status === 'supervisor_check' ? ' The work is finished and waiting for your inspection.' : ' You will be told when the work is finished.'}`, j.id);
+      if (before) alert(before.id, `“${j.title}” has been given to another supervisor. You don't need to inspect it.`, j.id);
+      alert(j.clientId, `${sv.name} is your Allyfe supervisor for “${j.title}”. They will inspect the work before you pay.`, j.id);
+      break;
+    }
     case 'updateProfile': {
       const a = meAs('artisan');
       a.kind = action.kind;

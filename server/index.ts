@@ -14,6 +14,7 @@ import { BANK_CODES, paystackApi } from './paystack';
 import { BankLookupError, createPayments, stripVerified } from './payments';
 import { PAYING_ACTIONS, type Action } from '../src/domain/actions';
 import type { BankDetails } from '../src/domain/types';
+import { createOps, describe, smtpSender } from './ops';
 
 const PORT = Number(process.env.PORT) || 3000;
 const APP_ENV = process.env.APP_ENV || 'local';
@@ -22,6 +23,20 @@ const DIST = resolve(process.env.STATIC_DIR || 'dist');
 // (e.g. "allyfe.app,www.allyfe.app"), and under /website/ on any domain so it can be previewed on staging.
 const WEBSITE = resolve(process.env.WEBSITE_DIR || 'website');
 const WEBSITE_HOSTS = new Set((process.env.WEBSITE_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
+// Problems go to the log and, with SMTP set up, to the Allyfe team by email (see server/ops.ts).
+const mailer = smtpSender();
+const ops = createOps({ send: mailer, env: APP_ENV });
+const logError = console.error.bind(console);
+console.error = (...parts: unknown[]) => {
+  logError(...parts);
+  ops.report(typeof parts[0] === 'string' ? parts[0].split(' ').slice(0, 4).join(' ') : 'error', describe(parts));
+};
+process.on('unhandledRejection', (e) => console.error('unhandled rejection', e));
+process.on('uncaughtException', (e) => {
+  console.error('server crashed', e);
+  // Give the email a moment, then exit so Railway restarts the server.
+  void ops.flush().finally(() => setTimeout(() => process.exit(1), 2000).unref());
+});
 const MAX_BODY = 10 * 1024 * 1024; // photos travel as data URLs until the server moves them to R2
 
 const MIME: Record<string, string> = {
@@ -88,6 +103,12 @@ async function withMedia<A extends { type: string }>(action: A, userId: string):
 }
 
 const userIdForPhone = (phone: string) => Object.values(core.snapshot().state.users).find((u) => normalizePhone(u.phone) === phone)?.id;
+/** The signed-in person, unless their account was deleted. */
+const liveUser = (req: IncomingMessage) => {
+  const id = auth.userFor(bearer(req));
+  const u = id ? core.snapshot().state.users[id] : undefined;
+  return u && !u.deletedAt ? id : null;
+};
 const bearer = (req: IncomingMessage) => /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
 /** The address people reach this server on, for Paystack to send them back to after paying. */
 const originOf = (req: IncomingMessage) => process.env.PUBLIC_URL?.replace(/\/$/, '') || `${String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0]}://${req.headers.host}`;
@@ -152,7 +173,7 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   try {
     if (url.pathname === '/api/health')
-      return send(res, 200, { ok: true, env: APP_ENV, rev: core.snapshot().rev, media: media.enabled ? 'r2' : 'inline', payments: PAYMENTS, paystack: paystackStatus, transfers: process.env.PAYSTACK_TRANSFERS === 'on' ? 'on' : 'off' });
+      return send(res, 200, { ok: true, env: APP_ENV, rev: core.snapshot().rev, media: media.enabled ? 'r2' : 'inline', payments: PAYMENTS, alerts: mailer ? 'email' : 'log', paystack: paystackStatus, transfers: process.env.PAYSTACK_TRANSFERS === 'on' ? 'on' : 'off' });
     if (url.pathname === '/api/state' && req.method === 'GET') {
       const { rev, state } = core.snapshot();
       if (url.searchParams.get('since') === String(rev)) {
@@ -160,7 +181,7 @@ const server = createServer(async (req, res) => {
         return res.end();
       }
       // Each person gets only what they're allowed to see.
-      const userId = auth.userFor(bearer(req));
+      const userId = liveUser(req);
       return send(res, 200, { rev, env: APP_ENV, payments: PAYMENTS, state: viewFor(state, userId && state.users[userId] ? userId : null) });
     }
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
@@ -180,7 +201,7 @@ const server = createServer(async (req, res) => {
       switch (url.pathname) {
         case '/api/action': {
           // Who is acting comes from the session, never from the request body.
-          const userId = auth.userFor(bearer(req));
+          const userId = liveUser(req);
           const isReset = (body.action as { type?: string })?.type === 'reset';
           if (!isReset && (!userId || !users()[userId])) return send(res, 401, { error: 'Please sign in again.', signedOut: true });
           const req0 = body as Parameters<typeof core.apply>[0];
@@ -203,12 +224,16 @@ const server = createServer(async (req, res) => {
           }
           const r = await core.apply({ ...req0, action, userId: userId ?? '' });
           if (r.ok) void payments?.process();
+          if (r.ok && action?.type === 'deleteAccount') {
+            await auth.revoke(bearer(req));
+            return send(res, 200, { deleted: true, rev: r.rev, state: viewFor(r.state, null) });
+          }
           const view = viewFor(r.state, userId && r.state.users[userId] ? userId : null);
           return r.ok ? send(res, 200, { rev: r.rev, state: view }) : send(res, r.status, { error: r.error, rev: r.rev, state: view });
         }
         case '/api/pay/confirm': {
           // The client is back from Paystack's checkout: confirm the payment and apply what it paid for.
-          const userId = auth.userFor(bearer(req));
+          const userId = liveUser(req);
           if (!userId || !users()[userId]) return send(res, 401, { error: 'Please sign in again.', signedOut: true });
           if (!payments) return send(res, 404, { error: 'Payments are not set up here.' });
           const r = await payments.complete(String(body.reference ?? ''), userId);
@@ -248,11 +273,20 @@ const server = createServer(async (req, res) => {
         }
         case '/api/media/signed': {
           // A 5-minute link to a private document (ID, CAC…), for its owner or Allyfe staff only.
-          const userId = auth.userFor(bearer(req));
+          const userId = liveUser(req);
           const u = userId ? users()[userId] : undefined;
           if (!u) return send(res, 401, { error: 'Please sign in again.', signedOut: true });
           const link = media.signedUrl(String(body.ref ?? ''), u);
           return link ? send(res, 200, { url: link }) : send(res, 403, { error: 'You cannot open this document.' });
+        }
+        case '/api/ops/test': {
+          // Admin: check that problem emails arrive.
+          const userId = liveUser(req);
+          if (!userId || users()[userId]?.role !== 'admin') return send(res, 403, { error: 'Admins only.' });
+          if (!mailer) return send(res, 400, { error: 'Email alerts are not set up. Add SMTP_USER and SMTP_PASS in Railway.' });
+          ops.report('test', `A test alert sent by ${users()[userId].name}.`);
+          await ops.flush();
+          return send(res, 200, { ok: true, to: process.env.ALERT_EMAIL || process.env.SMTP_USER });
         }
         case '/api/auth/signout':
           await auth.revoke(bearer(req));
@@ -267,7 +301,7 @@ const server = createServer(async (req, res) => {
       }
     }
     if (url.pathname === '/api/auth/me' && req.method === 'GET') {
-      const userId = auth.userFor(bearer(req));
+      const userId = liveUser(req);
       return userId && core.snapshot().state.users[userId] ? send(res, 200, { userId }) : send(res, 401, { error: 'Signed out' });
     }
     if (url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' });
@@ -286,5 +320,5 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`Allyfe (${APP_ENV}) on :${PORT} · storage: ${process.env.DATABASE_URL ? 'postgres' : 'file'} · sms: ${sms ? 'termii' : DEMO ? 'codes shown on screen' : 'NOT SET UP'}`));
+server.listen(PORT, () => console.log(`Allyfe (${APP_ENV}) on :${PORT} · storage: ${process.env.DATABASE_URL ? 'postgres' : 'file'} · sms: ${sms ? 'termii' : DEMO ? 'codes shown on screen' : 'NOT SET UP'} · alerts: ${mailer ? 'email' : 'log only'}`));
 for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => server.close(() => process.exit(0)));

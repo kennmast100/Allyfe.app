@@ -3,6 +3,7 @@ import { COMPANY, COMPANY_LINE } from '../company';
 import { Avatar, Icon, Logo } from '../components/art';
 import { BackBar, Empty, Lightbox, MediaInput, Notice, TopBar, timeAgo } from '../components/ui';
 import { BANKS, formatNaira, paidOut } from '../domain/rules';
+import { accountBlockers } from '../domain/actions';
 import type { Artisan, BankDetails, Payout, User } from '../domain/types';
 import { useApp } from '../store/store';
 
@@ -336,6 +337,18 @@ export function Me() {
           <span className="grow">Terms & conditions</span>
           <Icon name="chev" size={14} />
         </button>
+        <a className="card menu-row" href={PRIVACY_URL} target="_blank" rel="noopener">
+          <Icon name="shield" size={20} />
+          <span className="grow">Privacy policy</span>
+          <Icon name="chev" size={14} />
+        </a>
+        {user.role !== 'admin' && (
+          <button className="card menu-row" onClick={() => go({ name: 'deleteAccount' })}>
+            <Icon name="user" size={20} />
+            <span className="grow bad-ink">Delete my account</span>
+            <Icon name="chev" size={14} />
+          </button>
+        )}
         <label className="card menu-row">
           <Icon name="wifiOff" size={20} />
           <span className="grow">Simulate offline</span>
@@ -371,6 +384,76 @@ export function Me() {
 
 /* ---------------- Terms ---------------- */
 /** Opened from the job form, `onBack` returns to the form (with everything filled in kept) and `onAgree` ticks the box there. */
+/** The public privacy policy, served with the website. */
+export const PRIVACY_URL = '/website/privacy';
+
+/** Store rule: people can delete their own account from inside the app. */
+export function DeleteAccount() {
+  const { state, user, dispatch, back, auth, env } = useApp();
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!user) return null;
+  const blockers = accountBlockers(state, user.id);
+  const ready = typed.trim().toUpperCase() === 'DELETE' && !blockers.length;
+  return (
+    <>
+      <BackBar label="Back" />
+      <h2>Delete my account</h2>
+      <p className="sub">This can't be undone.</p>
+      <div className="card">
+        <h4 className="mb4">What happens</h4>
+        <ul className="small del-list">
+          <li>Your name, phone number, area, profile picture and bank details are removed.</li>
+          {(user.role === 'artisan' || user.role === 'vendor') && <li>Your ID, selfie and other verification photos are removed, and your profile disappears from search.</li>}
+          <li>Your posts, comments and likes in the feed are removed.</li>
+          <li>
+            Records of past jobs and payments stay, without your name, because Nigerian tax and accounting law requires them (usually for six years). See the{' '}
+            <a href={PRIVACY_URL} target="_blank" rel="noopener">
+              privacy policy
+            </a>
+            .
+          </li>
+          <li>You can make a new account with the same number later. It starts empty.</li>
+        </ul>
+      </div>
+      {blockers.length > 0 ? (
+        <Notice tone="warn">
+          <b>You can't delete your account yet.</b>
+          {blockers.map((b) => (
+            <p key={b} className="small">
+              {b}
+            </p>
+          ))}
+        </Notice>
+      ) : (
+        <>
+          <label className="f" htmlFor="del-confirm">
+            Type <b>DELETE</b> to confirm
+          </label>
+          <input id="del-confirm" className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCapitalize="characters" />
+          <button
+            className="btn concern mt14"
+            disabled={!ready || busy}
+            aria-busy={busy}
+            onClick={() => {
+              setBusy(true);
+              const done = dispatch({ type: 'deleteAccount', confirm: typed });
+              setBusy(false);
+              // Without a server, finish here: the server signs the phone out by itself.
+              if (done && env === 'local') auth.signOut();
+            }}
+          >
+            {busy ? 'Deleting…' : 'Delete my account for good'}
+          </button>
+        </>
+      )}
+      <button className="btn secondary mt14" onClick={() => back()}>
+        Keep my account
+      </button>
+    </>
+  );
+}
+
 export function Terms({ onBack, onAgree }: { onBack?: () => void; onAgree?: () => void } = {}) {
   useEffect(() => {
     document.querySelector('.content')?.scrollTo(0, 0);

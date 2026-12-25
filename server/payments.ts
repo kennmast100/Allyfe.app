@@ -136,7 +136,11 @@ export function createPayments(o: { core: Core; api: PaystackApi; secretKey: str
     return p;
   }
 
-  const settle = (p: Payout, ok: boolean, reason?: string) => core.system({ type: 'settlePayout', payoutId: p.id, ok, ...(ok ? {} : { reason: reason ?? 'The bank did not accept this payout.' }) });
+  const settle = (p: Payout, ok: boolean, reason?: string) => {
+    if (!ok) console.error('payout failed', `${p.kind} ${p.ref} of ₦${p.amount.toLocaleString()} to ${core.snapshot().state.users[p.userId]?.name ?? p.userId}: ${reason ?? 'the bank did not accept it'}`);
+    return settleNow(p, ok, reason);
+  };
+  const settleNow = (p: Payout, ok: boolean, reason?: string) => core.system({ type: 'settlePayout', payoutId: p.id, ok, ...(ok ? {} : { reason: reason ?? 'The bank did not accept this payout.' }) });
   const setProviderRef = (id: string, ref: string) =>
     core.mutate((d) => {
       const x = (d.payouts ?? []).find((y) => y.id === id);

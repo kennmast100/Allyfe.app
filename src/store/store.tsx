@@ -32,6 +32,7 @@ export type Route =
   | { name: 'wallet' }
   | { name: 'alerts' }
   | { name: 'terms' }
+  | { name: 'deleteAccount' }
   | { name: 'me' }
   | { name: 'support' }
   | { name: 'ticket'; ticketId: string }
@@ -186,7 +187,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           headers: { 'content-type': 'application/json', ...(token.current ? { authorization: `Bearer ${token.current}` } : {}) },
           body: JSON.stringify(body),
         });
-        const res = (await r.json()) as { rev: number; state: AppState; error?: string; signedOut?: boolean; pay?: { url: string } };
+        const res = (await r.json()) as { rev: number; state: AppState; error?: string; signedOut?: boolean; deleted?: boolean; pay?: { url: string } };
         sv.pending--;
         // Paying: off to Paystack's secure checkout. The app confirms the payment when the client comes back.
         if (res.pay?.url) {
@@ -195,12 +196,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           window.location.assign(res.pay.url);
           return;
         }
-        if (res.signedOut) {
+        if (res.signedOut || res.deleted) {
           token.current = null;
           writeToken(null);
           setState({ ...stateRef.current, sessionUserId: null });
           setStack([{ name: 'home' }]);
-          toast('Please sign in again.');
+          toast(res.deleted ? 'Your Allyfe account has been deleted.' : 'Please sign in again.');
           void refresh(null);
           return;
         }

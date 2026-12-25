@@ -62,6 +62,8 @@ export type BaseUser = {
    */
   /** Where payouts go. `provider: 'paystack'` means the bank confirmed the account and Paystack holds a real transfer recipient. */
   payoutTo?: { recipient: string; accountName: string; provider?: 'paystack' };
+  /** When the person deleted their account. Their personal details are wiped; job and payment records stay for the law. */
+  deletedAt?: number;
 };
 export type Client = BaseUser & { role: 'client'; bank: string };
 
@@ -320,6 +322,8 @@ export type Job = {
    * Premium jobs: the Allyfe supervisor's inspections, newest last. `fix` sends the work back to the artisan
    * with the supervisor's note; `approved` lets the client pay.
    */
+  /** The Allyfe supervisor an admin assigned to inspect this Premium job. Without one, every supervisor in the city is alerted. */
+  supervisorId?: string;
   inspections?: { supervisorId: string; outcome: 'approved' | 'fix'; note: string; at: number }[];
   history: HistoryEntry[];
   rating?: JobRating;

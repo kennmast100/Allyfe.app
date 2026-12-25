@@ -1,3 +1,4 @@
+import { PRIVACY_URL } from './shared';
 import { useEffect, useState } from 'react';
 import { COMPANY_LINE } from '../company';
 import { Avatar, CategoryIcon, Icon, MARK_SVG, Picture } from '../components/art';
@@ -344,7 +345,12 @@ function SignUp({ onBack, onSignin }: { onBack: () => void; onSignin: () => void
   const terms = (
     <label className="check mt14">
       <input type="checkbox" checked={d.agree} onChange={(e) => set({ agree: e.target.checked })} />
-      <span>I agree to the Allyfe terms and conditions{role === 'vendor' ? ', including the vendor contract (collecting refused materials)' : ''}.</span>
+      <span>I agree to the Allyfe terms and conditions{role === 'vendor' ? ', including the vendor contract (collecting refused materials)' : ''}, and I have read the{' '}
+        <a href={PRIVACY_URL} target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}>
+          privacy policy
+        </a>
+        .
+      </span>
     </label>
   );
 

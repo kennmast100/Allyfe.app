@@ -1,6 +1,6 @@
 import { vendorServes } from './actions';
 import { busyWith, normalizePhone, supplyNeed } from './rules';
-import type { AppState, Artisan, Bid, Job, Supply, User } from './types';
+import type { AppState, Artisan, Bid, Job, JobStatus, Supply, User } from './types';
 
 /**
  * Artisans an artisan trained under (matched by the apprentice's phone number).
@@ -65,6 +65,8 @@ const openForOffers = (j: Job) => {
  * `userId` null is the signed-out welcome screen: public profiles and posts only.
  * `alwaysShow` lists accounts everyone may see anyway (the demo accounts on test builds, for the sign-in picker).
  */
+const CLOSED: JobStatus[] = ['completed', 'refunded', 'cancelled'];
+
 export function viewFor(state: AppState, userId: string | null, alwaysShow: readonly string[] = []): AppState {
   const me: User | undefined = userId ? state.users[userId] : undefined;
   const phoneOk = new Set<string>(me ? [me.id] : []);
@@ -137,7 +139,8 @@ export function viewFor(state: AppState, userId: string | null, alwaysShow: read
       me?.role === 'supervisor' &&
       j.tier === 'Premium' &&
       j.city === me.city &&
-      (['ready', 'in_progress', 'supervisor_check'].includes(j.status) || j.inspections?.some((i) => i.supervisorId === me.id))
+      ((['ready', 'in_progress', 'supervisor_check'].includes(j.status) && (!j.supervisorId || j.supervisorId === me.id)) ||
+        j.inspections?.some((i) => i.supervisorId === me.id))
     ) {
       // Supervisors inspect the work on site: the address, the description and both people's numbers, but no money.
       jobs.push({
@@ -146,6 +149,11 @@ export function viewFor(state: AppState, userId: string | null, alwaysShow: read
       });
       phoneOk.add(j.clientId);
       if (j.artisanId) phoneOk.add(j.artisanId);
+      continue;
+    }
+    if (me?.role === 'admin' && !(j.misdescribed || j.dispute || j.status === 'disputed' || ticketJobs.has(j.id)) && j.tier === 'Premium' && !CLOSED.includes(j.status)) {
+      // Admins assign the supervisor on Premium jobs: they see the job, but no phone numbers unless there is a case.
+      jobs.push(j);
       continue;
     }
     if (me?.role === 'admin' && (j.misdescribed || j.dispute || j.status === 'disputed' || ticketJobs.has(j.id))) {

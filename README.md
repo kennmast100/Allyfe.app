@@ -114,7 +114,9 @@ With the server running, all testers share one copy of the data in Postgres. No 
 1. **SMS:** connect Termii (see above).
 2. **Database shape:** done for launch. Each person, job, post, payout and wallet is its own row in `allyfe_records`, each save writes only the rows that changed (one transaction, with the revision in `allyfe_meta`), and each person receives only what `viewFor` allows. The server still holds all data in memory and runs as **one instance**; beyond a few thousand active jobs, move to loading per request.
 3. **Payments:** hold escrow with a licensed provider such as Paystack or Flutterwave, and send withdrawals through their transfer API.
-4. **Verification:** upload photos to object storage and give admins a review queue. NIN lookup could be automated.
-5. **Admin tools:** supervisor assignment for Premium jobs, dispute review and payouts. The app currently has dashed **Simulate** buttons where these would go.
-6. **Vendor contract:** the legal agreement that obliges vendors to collect refused materials.
-7. **Still to agree:** real material prices and how long money stays held.
+4. **Verification:** done. Photos go to private object storage and admins approve them or send them back from a review queue. NIN lookup could be automated later.
+5. **Admin tools:** done. Admins settle concerns (pay, refund, split or continue), retry failed payouts, and assign the supervisor on each Premium job (admins are told when a city has none).
+6. **Privacy:** done. People delete their own account in the app (Me → Delete my account; refused while a job, order or payout is in progress). Personal details, documents and posts are wiped; job and payment records stay without the name. The public pages are `/privacy` and `/delete-account` on the website (use the second for Google Play's "delete account" link).
+7. **Error alerts:** set `SMTP_USER` (e.g. admin@allyfe.app), `SMTP_PASS` (a Zoho app password) and optionally `ALERT_EMAIL` in Railway. Crashes, failed saves, payment provider errors and refused payouts are then emailed, grouped, at most every 10 minutes. An admin can send a test with `POST /api/ops/test`. `/api/health` shows `alerts: email` when it is set up.
+8. **Vendor contract:** the legal agreement that obliges vendors to collect refused materials.
+9. **Still to agree:** real material prices and how long money stays held.

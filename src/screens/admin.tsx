@@ -1,12 +1,58 @@
 import { useState } from 'react';
 import { Avatar, Picture } from '../components/art';
 import { BackBar, Empty, Notice, PersonRow, StatusTag, TopBar, ago } from '../components/ui';
-import { VERIFICATION_ITEMS } from '../domain/actions';
+import { VERIFICATION_ITEMS, supervisorsIn } from '../domain/actions';
 import { CLOSED_STATUSES, disputeSplit, formatNaira, type DisputeOutcome } from '../domain/rules';
 import type { Artisan, Job, Vendor } from '../domain/types';
 import { useApp } from '../store/store';
 import { History, JobDetails } from './client';
 import { PayoutRow } from './shared';
+
+/** Admin: choose who inspects a Premium job. */
+function AssignSupervisor({ job: j }: { job: Job }) {
+  const { state, dispatch, go } = useApp();
+  const options = supervisorsIn(state, j.city);
+  const current = j.supervisorId ? state.users[j.supervisorId] : undefined;
+  const [pick, setPick] = useState(j.supervisorId ?? options[0]?.id ?? '');
+  return (
+    <div className={'focus ' + (current ? '' : 'warn')}>
+      <h4>{current ? `Supervisor: ${current.name}` : 'Assign a supervisor'}</h4>
+      {!options.length ? (
+        <>
+          <p>Allyfe has no supervisor in {j.city}. Make an experienced artisan there a supervisor in People, then come back.</p>
+          <button className="btn secondary" onClick={() => go({ name: 'people' })}>
+            Open People
+          </button>
+        </>
+      ) : (
+        <>
+          <p>
+            {current
+              ? 'They inspect the work before the client pays. You can hand it to someone else.'
+              : `Pick who inspects this job before the client pays. ${j.status === 'supervisor_check' ? 'The work is already finished.' : ''}`}
+          </p>
+          <label className="f" htmlFor="sv-pick">
+            Supervisor in {j.city}
+          </label>
+          <select id="sv-pick" className="input" value={pick} onChange={(e) => setPick(e.target.value)}>
+            {options.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name} · {u.area}
+              </option>
+            ))}
+          </select>
+          <button
+            className="btn primary mt8"
+            disabled={!pick || pick === j.supervisorId}
+            onClick={() => dispatch({ type: 'assignSupervisor', jobId: j.id, supervisorId: pick }, `${state.users[pick]?.name} will inspect this job.`)}
+          >
+            {current ? 'Change supervisor' : 'Assign supervisor'}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
 const pending = (j: Job) => !!j.misdescribed && !j.misdescribed.decided;
 
@@ -19,6 +65,10 @@ export function AdminHome() {
   const settled = state.jobs.filter((j) => j.dispute?.decided && !j.misdescribed).sort((a, b) => b.dispute!.decided!.at - a.dispute!.decided!.at).slice(0, 5);
   const failed = (state.payouts ?? []).filter((p) => p.status === 'failed');
   const processing = (state.payouts ?? []).filter((p) => p.status === 'processing').length;
+  const premium = state.jobs
+    .filter((j) => j.tier === 'Premium' && !['completed', 'refunded', 'cancelled'].includes(j.status))
+    .sort((a, b) => Number(!!a.supervisorId) - Number(!!b.supervisorId) || Number(b.status === 'supervisor_check') - Number(a.status === 'supervisor_check'));
+  const unassigned = premium.filter((j) => !j.supervisorId).length;
   const toVerify = Object.values(state.users)
     .filter((u): u is Artisan | Vendor => (u.role === 'artisan' || u.role === 'vendor') && u.verification.status === 'review')
     .sort((a, b) => (a.verification.submittedAt ?? 0) - (b.verification.submittedAt ?? 0));
@@ -66,6 +116,31 @@ export function AdminHome() {
           />
         ))}
       </div>
+      {premium.length > 0 && (
+        <>
+          <h3>Premium jobs · supervisors ({unassigned} to assign)</h3>
+          <p className="small m0 mb8">Pick the supervisor who inspects each Premium job. Until you do, every supervisor in the city is told when the work is finished.</p>
+          <div className="list">
+            {premium.map((j) => {
+              const sv = j.supervisorId ? state.users[j.supervisorId] : undefined;
+              const none = !supervisorsIn(state, j.city).length;
+              return (
+                <button key={j.id} className="card proposal-row" onClick={() => go({ name: 'job', jobId: j.id })}>
+                  <div className="grow">
+                    <b className="t13">{j.title}</b>
+                    <div className="small">
+                      {j.category} · {state.users[j.clientId]?.area || j.city} · <StatusTag job={j} />
+                    </div>
+                    <div className={'small ' + (sv ? 'good-ink' : none ? 'bad-ink' : 'warn-ink')}>
+                      {sv ? `Supervisor: ${sv.name}` : none ? `No supervisor in ${j.city} yet` : 'No supervisor assigned'}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
       <h3>Visit fees to decide ({open.length})</h3>
       <p className="small m0 mb8">
         An artisan marked these jobs not as described. Allyfe holds 10% of the workmanship until you check the job against the client's description and photos. Only you can release it to the artisan.
@@ -173,6 +248,7 @@ export function AdminCase({ job: j }: { job: Job }) {
           {m.decided.outcome === 'artisan' ? `Released ${formatNaira(m.fee)} to ${a?.name}` : `Returned ${formatNaira(m.fee)} to ${c.name}`} · {m.decided.by}, {ago(m.decided.at)}. “{m.decided.note}”
         </Notice>
       )}
+      {j.tier === 'Premium' && !['completed', 'refunded', 'cancelled'].includes(j.status) && <AssignSupervisor job={j} />}
       {j.status === 'disputed' && (!m || m.decided) && <SettleDispute job={j} />}
       {j.dispute?.decided && (
         <Notice tone="info" icon="✓">
@@ -182,7 +258,9 @@ export function AdminCase({ job: j }: { job: Job }) {
       )}
       {!m && j.status !== 'disputed' && !j.dispute && (
         <Notice tone="info" icon="i">
-          You can see this job because a support conversation is about it.
+          {(state.tickets ?? []).some((t) => t.jobId === j.id)
+            ? 'You can see this job because a support conversation is about it.'
+            : 'You can see this Premium job to assign its supervisor. Phone numbers appear only if a concern is raised.'}
         </Notice>
       )}
       <h3>People</h3>

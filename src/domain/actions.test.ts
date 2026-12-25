@@ -3,7 +3,7 @@ import { DomainError, SYSTEM_USER, reduce, systemTick, type Action, type BidDraf
 import { fixtureState } from './fixtures';
 import { viewFor } from './view';
 import { addRating, billableMaterials, combineOffers, journeyIndex, journeySteps, compareOffers, dayKey, earliestWorkDay, jobStars, misdescribedSplit, rankArtisans, supplyNeed, workEndDay } from './rules';
-import type { AppState, Artisan, Job } from './types';
+import type { AppState, Artisan, Job, Supervisor } from './types';
 
 // Monday 2 Nov 2026, 09:00 local time.
 const T0 = new Date(2026, 10, 2, 9, 0, 0).getTime();
@@ -290,6 +290,66 @@ describe('the full journey', () => {
     s = run(s, { type: 'supervisorApprove', jobId: job.id });
     s = as(s, 'c-kenneth', { type: 'completeJob', jobId: job.id });
     expect(s.jobs[0].status).toBe('completed');
+  });
+
+  it('lets an admin assign the Premium supervisor; only that supervisor inspects', () => {
+    let { s, job } = posted({ tier: 'Premium' });
+    // A second supervisor in Port Harcourt.
+    s = { ...s, users: { ...s.users, 's-ada': { ...(s.users['s-sunday'] as Supervisor), id: 's-ada', name: 'Ada Ikwu', phone: '0803 000 3299' } } };
+    expect(() => as(s, 'c-kenneth', { type: 'assignSupervisor', jobId: job.id, supervisorId: 's-ada' })).toThrow(/admin/i);
+    expect(() => as(s, 'allyfe-admin', { type: 'assignSupervisor', jobId: job.id, supervisorId: 's-garba' })).toThrow(/Abuja/);
+    s = as(s, 'allyfe-admin', { type: 'assignSupervisor', jobId: job.id, supervisorId: 's-ada' });
+    expect(s.jobs[0].supervisorId).toBe('s-ada');
+    expect(s.alerts['s-ada'][0].text).toMatch(/You are the Allyfe supervisor/);
+    expect(s.alerts['c-kenneth'][0].text).toMatch(/Ada Ikwu is your Allyfe supervisor/);
+    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [] }) });
+    s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: s.jobs[0].bids[0].id });
+    at(new Date(2026, 10, 4, 9).getTime());
+    const sundayAlerts = (s.alerts['s-sunday'] ?? []).length;
+    s = as(s, 'a-ibrahim', { type: 'startWork', jobId: job.id }, { type: 'finishWork', jobId: job.id });
+    expect(s.alerts['s-ada'][0].text).toMatch(/Inspect it/);
+    expect((s.alerts['s-sunday'] ?? []).length).toBe(sundayAlerts); // only the assigned supervisor is told
+    expect(() => as(s, 's-sunday', { type: 'inspectWork', jobId: job.id, approve: true, note: '' })).toThrow(/Ada Ikwu/);
+    s = as(s, 'allyfe-admin', { type: 'assignSupervisor', jobId: job.id, supervisorId: 's-sunday' });
+    expect(s.alerts['s-ada'][0].text).toMatch(/another supervisor/);
+    expect(s.alerts['s-sunday'][0].text).toMatch(/waiting for your inspection/);
+    s = as(s, 's-sunday', { type: 'inspectWork', jobId: job.id, approve: true, note: '' });
+    expect(s.jobs[0].status).toBe('awaiting_client');
+  });
+
+  it('warns admins when a finished Premium job has no supervisor in its city', () => {
+    let { s, job } = posted({ tier: 'Premium' });
+    const users = { ...s.users };
+    delete users['s-sunday'];
+    s = { ...s, users };
+    s = as(s, 'a-ibrahim', { type: 'submitBid', jobId: job.id, bid: bid({ lines: [] }) });
+    s = as(s, 'c-kenneth', { type: 'acceptBid', jobId: job.id, bidId: s.jobs[0].bids[0].id });
+    at(new Date(2026, 10, 4, 9).getTime());
+    s = as(s, 'a-ibrahim', { type: 'startWork', jobId: job.id }, { type: 'finishWork', jobId: job.id });
+    expect(s.alerts['allyfe-admin'][0].text).toMatch(/no supervisor in Port Harcourt/);
+  });
+
+  it('deletes an account: personal details wiped, records kept, blocked while work is in progress', () => {
+    let { s, job } = awarded();
+    expect(() => as(s, 'c-kenneth', { type: 'deleteAccount', confirm: 'DELETE' })).toThrow(/Finish or cancel/);
+    expect(() => as(s, 'a-ibrahim', { type: 'deleteAccount', confirm: 'DELETE' })).toThrow(/Finish or cancel/);
+    expect(() => as(s, 'allyfe-admin', { type: 'deleteAccount', confirm: 'DELETE' })).toThrow(/Admin accounts/);
+    // Someone with nothing in progress.
+    const who = Object.values(s.users).find((x) => x.role === 'client' && !s.jobs.some((j) => j.clientId === x.id && !['completed', 'refunded', 'cancelled'].includes(j.status)))!.id;
+    expect(() => as(s, who, { type: 'deleteAccount', confirm: 'yes' })).toThrow(/Type DELETE/);
+    const txnsBefore = s.txns[who];
+    s = as(s, who, { type: 'deleteAccount', confirm: 'delete' });
+    const u = s.users[who];
+    expect(u).toMatchObject({ name: 'Deleted user', phone: '', area: '' });
+    expect(u.deletedAt).toBeGreaterThan(0);
+    expect(s.txns[who]).toEqual(txnsBefore); // payment records stay
+    expect(J(s, job.id).clientId).toBe('c-kenneth');
+    // An idle artisan: their feed posts and verification documents go too.
+    const idle = Object.values(s.users).find((x) => x.role === 'artisan' && !s.jobs.some((j) => j.artisanId === x.id && !['completed', 'refunded', 'cancelled'].includes(j.status)) && !(s.payouts ?? []).some((p) => p.userId === x.id && p.status !== 'sent'))!;
+    s = as(s, idle.id, { type: 'createPost', text: 'Finished this bathroom today', media: ['tiles'] });
+    s = as(s, idle.id, { type: 'deleteAccount', confirm: 'DELETE' });
+    expect(s.posts.some((p) => p.authorId === idle.id)).toBe(false);
+    expect((s.users[idle.id] as Artisan).verification.files).toEqual({});
   });
 
   it('applies the 10% rule to the service fee; only an admin releases it; the materials stay with the client', () => {
