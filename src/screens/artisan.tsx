@@ -525,7 +525,7 @@ export function QuoteForm({ jobId }: { jobId: string }) {
           ? `${j.title}. Set your workmanship for the whole job, including your cleaning supplies.`
           : `${j.title}. List the materials and quantities you need with their spec, then set your workmanship. Market vendors add today's prices for the materials, so you don't price them.`}
       </p>
-      {j.voiceNote && <VoiceNote src={j.voiceNote} />}
+      {j.voiceNote && <VoiceNote src={j.voiceNote} from={state.users[j.clientId]?.name.split(' ')[0]} />}
 
       {noMaterials ? (
         <Notice tone="info" icon="i">

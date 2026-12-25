@@ -494,7 +494,7 @@ export function PostJob({ artisanId, category }: { artisanId?: string; category?
             {descLen >= MIN_DESCRIPTION ? '✓ Good detail' : d.voiceNote ? '✓ Voice note added' : `${MIN_DESCRIPTION - descLen} more characters needed, or record a voice note`}
           </div>
           <label className="f">
-            Or explain it in a voice note <em>(up to 2 minutes, any language)</em>
+            Prefer talking? <em>(optional)</em>
           </label>
           <VoiceNoteInput value={d.voiceNote} onChange={(voiceNote) => (setD((x) => ({ ...x, voiceNote })), setErr(''))} />
           <label className="f" htmlFor="faddr">
@@ -785,13 +785,14 @@ export function JobHeader({ job: j, artisanView }: { job: Job; artisanView?: boo
 /** Full-screen view of a job's photos and videos, with next/previous when there are several. */
 export function JobDetails({ job: j, hideAddress }: { job: Job; hideAddress?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
+  const { state, user } = useApp();
   const workDays = j.bids.find((b) => b.id === j.acceptedBidId)?.days ?? 0;
   return (
     <>
       <h3>Job details</h3>
       <div className="card">
         {j.desc && <p className="t13 m0 pre">{j.desc}</p>}
-        {j.voiceNote && <VoiceNote src={j.voiceNote} />}
+        {j.voiceNote && <VoiceNote src={j.voiceNote} from={state.users[j.clientId]?.name.split(' ')[0]} mine={user?.id === j.clientId} />}
         {j.media.length > 0 && (
           <>
             <div className="grid3 mt10">
