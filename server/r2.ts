@@ -42,10 +42,10 @@ export function r2ConfigFromEnv(env: NodeJS.ProcessEnv = process.env): R2Config 
 
 /* ---------------- AWS Signature Version 4 ---------------- */
 
-const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+export const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 const hmac = (key: string | Buffer, data: string) => createHmac('sha256', key).update(data).digest();
 /** RFC 3986 encoding, as SigV4 requires. */
-const enc = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+export const enc = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 export const encodePath = (path: string) => path.split('/').map(enc).join('/');
 const amzDate = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 
@@ -56,7 +56,7 @@ function signingKey(secret: string, date: string, region: string, service: strin
 type Creds = { accessKeyId: string; secretAccessKey: string; region: string; service?: string };
 
 /** Signs a request with an Authorization header. `headers` must include host. Returns the headers to send. */
-export function signHeaders(o: Creds & { method: string; path: string; headers: Record<string, string>; payloadHash: string; now: Date }): Record<string, string> {
+export function signHeaders(o: Creds & { method: string; path: string; query?: string; headers: Record<string, string>; payloadHash: string; now: Date }): Record<string, string> {
   const service = o.service ?? 's3';
   const date = amzDate(o.now);
   const day = date.slice(0, 8);
@@ -65,7 +65,7 @@ export function signHeaders(o: Creds & { method: string; path: string; headers: 
   const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v).trim()]));
   const canonicalHeaders = names.map((h) => `${h}:${lower[h]}\n`).join('');
   const signed = names.join(';');
-  const canonical = [o.method, encodePath(o.path), '', canonicalHeaders, signed, o.payloadHash].join('\n');
+  const canonical = [o.method, encodePath(o.path), o.query ?? '', canonicalHeaders, signed, o.payloadHash].join('\n');
   const scope = `${day}/${o.region}/${service}/aws4_request`;
   const toSign = ['AWS4-HMAC-SHA256', date, scope, sha256(canonical)].join('\n');
   const signature = createHmac('sha256', signingKey(o.secretAccessKey, day, o.region, service)).update(toSign).digest('hex');

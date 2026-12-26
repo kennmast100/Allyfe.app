@@ -83,6 +83,8 @@ export type AuthApi = {
   /** Staging only: one tap into a demo account. */
   demo: (userId: string) => Promise<AuthResult>;
   signOut: () => void;
+  /** Staff tools: a signed-in POST to the server, e.g. '/api/backups/run'. */
+  call: (path: string, body?: unknown) => Promise<Record<string, unknown> & { error?: string }>;
 };
 
 type Ctx = {
@@ -421,6 +423,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         signedIn(userId);
         return { ok: true };
       },
+      call: (path: string, body: unknown = {}) => post(path, body),
       signOut() {
         if (server.current && token.current) void post('/api/auth/signout', {});
         token.current = null;

@@ -446,5 +446,7 @@ export type AppState = {
   payouts?: Payout[];
   /** Card and bank-transfer payments taken through Paystack. Server and admins only. */
   charges?: Charge[];
+  /** The backup this data was restored from (so a restart doesn't restore it again). Server only. */
+  restoredFrom?: string;
   seq: number;
 };

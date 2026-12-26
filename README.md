@@ -118,5 +118,6 @@ With the server running, all testers share one copy of the data in Postgres. No 
 5. **Admin tools:** done. Admins settle concerns (pay, refund, split or continue), retry failed payouts, and assign the supervisor on each Premium job (admins are told when a city has none).
 6. **Privacy:** done. People delete their own account in the app (Me → Delete my account; refused while a job, order or payout is in progress). Personal details, documents and posts are wiped; job and payment records stay without the name. The public pages are `/privacy` and `/delete-account` on the website (use the second for Google Play's "delete account" link).
 7. **Error alerts:** set `SMTP_USER` (e.g. admin@allyfe.app), `SMTP_PASS` (a Zoho app password) and optionally `ALERT_EMAIL` in Railway. Crashes, failed saves, payment provider errors and refused payouts are then emailed, grouped, at most every 10 minutes. An admin can send a test with `POST /api/ops/test`. `/api/health` shows `alerts: email` when it is set up.
-8. **Vendor contract:** the legal agreement that obliges vendors to collect refused materials.
-9. **Still to agree:** real material prices and how long money stays held.
+8. **Production and backups:** done in code. See [docs/PRODUCTION.md](docs/PRODUCTION.md): a separate Railway environment with `APP_ENV=production`, its own Postgres, staff from `ADMIN_ACCOUNTS`, and nightly backups to a private R2 bucket with a tested restore (`RESTORE_FROM`).
+9. **Vendor contract:** the legal agreement that obliges vendors to collect refused materials.
+10. **Still to agree:** real material prices and how long money stays held.

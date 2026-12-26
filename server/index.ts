@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { createCore } from './core';
 import { createAuth, termiiSender } from './auth';
 import { fileStorage, postgresStorage } from './storage';
-import { DEMO_ACCOUNTS } from '../src/domain/seed';
+import { DEMO_ACCOUNTS, adminsFromEnv, emptyState, seedState } from '../src/domain/seed';
 import { normalizePhone } from '../src/domain/rules';
 import type { SignupProfile } from '../src/domain/actions';
 import { viewFor as viewForUser } from '../src/domain/view';
@@ -15,6 +15,7 @@ import { BankLookupError, createPayments, stripVerified } from './payments';
 import { PAYING_ACTIONS, type Action } from '../src/domain/actions';
 import type { BankDetails } from '../src/domain/types';
 import { createOps, describe, smtpSender } from './ops';
+import { createBackups, decodeBackup, r2Bucket } from './backup';
 
 const PORT = Number(process.env.PORT) || 3000;
 const APP_ENV = process.env.APP_ENV || 'local';
@@ -51,7 +52,9 @@ const MIME: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const storage = process.env.DATABASE_URL ? await postgresStorage(process.env.DATABASE_URL) : fileStorage(process.env.DATA_FILE || 'data/state.json');
+// Production never throws stored data away when the app's data format changes; test servers start again from the demo data.
+const KEEP = APP_ENV === 'production';
+const storage = process.env.DATABASE_URL ? await postgresStorage(process.env.DATABASE_URL, { keepOnVersionChange: KEEP }) : fileStorage(process.env.DATA_FILE || 'data/state.json', { keepOnVersionChange: KEEP });
 // Testing shortcuts (reset, demo approvals, moving dates) are never allowed in production.
 const DEMO = APP_ENV !== 'production';
 // Real payments when a Paystack secret key is set. Payouts become real bank transfers only with PAYSTACK_TRANSFERS=on
@@ -61,7 +64,45 @@ if (APP_ENV === 'production' && PAYSTACK_KEY.startsWith('sk_test_')) console.war
 // Test builds list the demo accounts on the sign-in screen, so they stay visible even to signed-out visitors.
 const DEMO_IDS = APP_ENV !== 'production' ? DEMO_ACCOUNTS.map((d) => d.id) : [];
 const viewFor = (state: Parameters<typeof viewForUser>[0], userId: string | null) => viewForUser(state, userId, DEMO_IDS);
-const core = await createCore(storage, { allowDemoActions: DEMO, simulatePayouts: !PAYSTACK_KEY });
+// Daily backups go to a private R2 bucket (server/backup.ts).
+const backupBucket =
+  process.env.R2_BACKUP_BUCKET && process.env.R2_ACCOUNT_ID && process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY
+    ? r2Bucket({ accountId: process.env.R2_ACCOUNT_ID, accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY, bucket: process.env.R2_BACKUP_BUCKET, endpoint: process.env.R2_ENDPOINT || undefined })
+    : undefined;
+if (APP_ENV === 'production' && !backupBucket) console.warn('WARNING: production has no backups. Set R2_BACKUP_BUCKET and the R2 keys in Railway.');
+// Restore: RESTORE_FROM names a backup; it is loaded once, before the server starts.
+if (process.env.RESTORE_FROM) {
+  const key = process.env.RESTORE_FROM.trim();
+  const current = await storage.load().catch(() => null);
+  if (current?.state.restoredFrom === key) console.warn(`RESTORE_FROM: ${key} was already restored. Remove RESTORE_FROM in Railway.`);
+  else if (!backupBucket) throw new Error('RESTORE_FROM is set but the backup bucket is not. Nothing was changed.');
+  else {
+    const bytes = await backupBucket.get(key);
+    if (!bytes) throw new Error(`RESTORE_FROM: no backup called ${key}. Nothing was changed.`);
+    const file = decodeBackup(bytes);
+    // A safety copy of what is there now, in case the wrong backup was picked.
+    if (current) await backupBucket.put(`backups/${APP_ENV}/before-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.json.gz`, (await import('./backup')).encodeBackup(APP_ENV, Date.now(), current.rev, current.state));
+    file.state.restoredFrom = key;
+    await storage.save(file.state, Math.max(file.rev, current?.rev ?? 0) + 1);
+    console.warn(`RESTORED ${key} (saved ${new Date(file.at).toISOString()}, ${Object.keys(file.state.users).length} people, ${file.state.jobs.length} jobs). Remove RESTORE_FROM in Railway.`);
+  }
+}
+// Allyfe staff who sign in to the admin screens (production has no demo admin).
+const staff = adminsFromEnv(process.env.ADMIN_ACCOUNTS, normalizePhone);
+staff.problems.forEach((p) => console.warn(p));
+// A new production database starts empty, apart from the staff accounts. Staging starts with the demo people.
+const core = await createCore(storage, { allowDemoActions: DEMO, simulatePayouts: !PAYSTACK_KEY, seed: DEMO ? () => seedState() : () => emptyState(staff.admins) });
+{
+  // Staff added to ADMIN_ACCOUNTS later are created on the next start.
+  const users = core.snapshot().state.users;
+  const missing = staff.admins.filter((a) => !Object.values(users).some((u) => normalizePhone(u.phone) === normalizePhone(a.phone)));
+  if (missing.length) await core.mutate((d) => void missing.forEach((a) => (d.users[a.id] = a)));
+  for (const a of staff.admins) {
+    const u = Object.values(core.snapshot().state.users).find((x) => normalizePhone(x.phone) === normalizePhone(a.phone));
+    if (u && u.role !== 'admin') console.warn(`ADMIN_ACCOUNTS: ${a.phone} already has a ${u.role} account, so it was not made an admin.`);
+  }
+}
+if (APP_ENV === 'production' && !Object.values(core.snapshot().state.users).some((u) => u.role === 'admin')) console.warn('WARNING: production has no admin. Set ADMIN_ACCOUNTS in Railway.');
 const paystack = PAYSTACK_KEY ? paystackApi(PAYSTACK_KEY) : undefined;
 const payments = paystack ? createPayments({ core, api: paystack, secretKey: PAYSTACK_KEY, transfers: process.env.PAYSTACK_TRANSFERS === 'on', demo: DEMO }) : undefined;
 const PAYMENTS = !payments ? 'simulated' : PAYSTACK_KEY.startsWith('sk_live_') ? 'paystack-live' : 'paystack-test';
@@ -84,11 +125,16 @@ if (paystack)
 setInterval(() => {
   void core.tick().then(() => payments?.process());
 }, 60_000).unref();
+// BACKUPS=off: a restore-test copy reads backups but never writes or deletes any.
+const backups = backupBucket && process.env.BACKUPS !== 'off' ? createBackups({ bucket: backupBucket, env: APP_ENV, snapshot: () => core.snapshot() }) : undefined;
+backups?.start();
 // Real texts when Termii is configured; otherwise staging shows the code on screen and production refuses.
 const sms = process.env.TERMII_API_KEY ? termiiSender(process.env.TERMII_API_KEY, process.env.TERMII_SENDER_ID || 'Allyfe', process.env.TERMII_BASE_URL || undefined, process.env.TERMII_CHANNEL || 'dnd') : undefined;
 const auth = await createAuth({ store: storage.auth, sms, showCodes: DEMO });
 
 const media = createMediaStore(r2ConfigFromEnv());
+if (APP_ENV === 'production' && !media.enabled) console.warn('WARNING: production has no photo storage. Set the R2 variables in Railway, or photos and ID cards are kept inside the database.');
+if (APP_ENV === 'production' && !process.env.TERMII_API_KEY) console.warn('WARNING: production cannot send sign-in codes. Set TERMII_API_KEY in Railway.');
 console.log(media.enabled ? 'Media: Cloudflare R2' : 'Media: inline (R2 not configured)');
 
 /** Moves any uploaded photos in an action to R2; turns problems into a clear message for the person. */
@@ -173,7 +219,7 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://x');
   try {
     if (url.pathname === '/api/health')
-      return send(res, 200, { ok: true, env: APP_ENV, rev: core.snapshot().rev, media: media.enabled ? 'r2' : 'inline', payments: PAYMENTS, alerts: mailer ? 'email' : 'log', paystack: paystackStatus, transfers: process.env.PAYSTACK_TRANSFERS === 'on' ? 'on' : 'off' });
+      return send(res, 200, { ok: true, env: APP_ENV, rev: core.snapshot().rev, media: media.enabled ? 'r2' : 'inline', payments: PAYMENTS, alerts: mailer ? 'email' : 'log', backups: backups ? (backups.last ? `last ${new Date(backups.last.at).toISOString()}` : 'on') : 'off', paystack: paystackStatus, transfers: process.env.PAYSTACK_TRANSFERS === 'on' ? 'on' : 'off' });
     if (url.pathname === '/api/state' && req.method === 'GET') {
       const { rev, state } = core.snapshot();
       if (url.searchParams.get('since') === String(rev)) {
@@ -279,6 +325,18 @@ const server = createServer(async (req, res) => {
           const link = media.signedUrl(String(body.ref ?? ''), u);
           return link ? send(res, 200, { url: link }) : send(res, 403, { error: 'You cannot open this document.' });
         }
+        case '/api/backups/run': {
+          // Admin: back up now (e.g. before a risky change).
+          const userId = liveUser(req);
+          if (!userId || users()[userId]?.role !== 'admin') return send(res, 403, { error: 'Admins only.' });
+          if (!backups) return send(res, 400, { error: 'Backups are not set up. Add R2_BACKUP_BUCKET and the R2 keys in Railway.' });
+          try {
+            return send(res, 200, { ok: true, ...(await backups.backup()) });
+          } catch (e) {
+            console.error('backup failed', e instanceof Error ? e.message : e);
+            return send(res, 500, { error: 'The backup failed. Allyfe has been emailed the details.' });
+          }
+        }
         case '/api/ops/test': {
           // Admin: check that problem emails arrive.
           const userId = liveUser(req);
@@ -300,6 +358,12 @@ const server = createServer(async (req, res) => {
         }
       }
     }
+    if (url.pathname === '/api/backups' && req.method === 'GET') {
+      const userId = liveUser(req);
+      if (!userId || core.snapshot().state.users[userId]?.role !== 'admin') return send(res, 403, { error: 'Admins only.' });
+      if (!backups) return send(res, 400, { error: 'Backups are not set up.' });
+      return send(res, 200, { backups: await backups.list() });
+    }
     if (url.pathname === '/api/auth/me' && req.method === 'GET') {
       const userId = liveUser(req);
       return userId && core.snapshot().state.users[userId] ? send(res, 200, { userId }) : send(res, 401, { error: 'Signed out' });
@@ -320,5 +384,5 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`Allyfe (${APP_ENV}) on :${PORT} · storage: ${process.env.DATABASE_URL ? 'postgres' : 'file'} · sms: ${sms ? 'termii' : DEMO ? 'codes shown on screen' : 'NOT SET UP'} · alerts: ${mailer ? 'email' : 'log only'}`));
+server.listen(PORT, () => console.log(`Allyfe (${APP_ENV}) on :${PORT} · storage: ${process.env.DATABASE_URL ? 'postgres' : 'file'} · sms: ${sms ? 'termii' : DEMO ? 'codes shown on screen' : 'NOT SET UP'} · alerts: ${mailer ? 'email' : 'log only'} · backups: ${backups ? 'daily to R2' : 'OFF'}`));
 for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => server.close(() => process.exit(0)));

@@ -123,6 +123,34 @@ export function seedState(now = Date.now()): AppState {
   };
 }
 
+/** A production database's first state: no demo people, posts or money. Admins come from `adminsFromEnv`. */
+export function emptyState(admins: Admin[] = []): AppState {
+  const users: Record<string, User> = {};
+  for (const a of admins) users[a.id] = a;
+  return { version: STATE_VERSION, sessionUserId: null, users, jobs: [], posts: [], wallets: {}, txns: {}, alerts: {}, favourites: {}, tickets: [], payouts: [], seq: 1000 };
+}
+
+const CITIES = ['Port Harcourt', 'Lagos', 'Abuja', 'Aba'] as const;
+/**
+ * Allyfe staff accounts, from the ADMIN_ACCOUNTS setting: `Name|phone|City`, several separated by `;`.
+ * For example `Ada Obi|0803 000 0000|Aba`. The city is optional (Port Harcourt). They sign in with an SMS code.
+ */
+export function adminsFromEnv(raw: string | undefined, normalize: (p: string) => string | null): { admins: Admin[]; problems: string[] } {
+  const admins: Admin[] = [];
+  const problems: string[] = [];
+  for (const part of (raw ?? '').split(';').map((x) => x.trim()).filter(Boolean)) {
+    const [name, phoneRaw, cityRaw] = part.split('|').map((x) => x?.trim() ?? '');
+    const phone = normalize(phoneRaw ?? '');
+    const city = CITIES.find((c) => c.toLowerCase() === (cityRaw || 'Port Harcourt').toLowerCase());
+    if (!name || !phone || !city) {
+      problems.push(`ADMIN_ACCOUNTS entry "${part}" should be Name|phone|City (city: ${CITIES.join(', ')}).`);
+      continue;
+    }
+    admins.push({ id: `admin-${phone.replace(/\D/g, '').slice(-10)}`, role: 'admin', name, phone: phoneRaw, city, area: `Allyfe office, ${city}`, bank: '', avatar: { bg: '#DCFCE7', skin: '#5A3420', hair: 'short', shirt: '#0F766E' } });
+  }
+  return { admins, problems };
+}
+
 /** Accounts offered on the sign-in screen (staging only). Everyone is in Port Harcourt. */
 export const DEMO_ACCOUNTS: { id: string; note: string }[] = [
   { id: 'c-chioma', note: 'Client · post a job for any service' },

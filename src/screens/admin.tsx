@@ -172,6 +172,38 @@ export function AdminHome() {
           </div>
         </>
       )}
+      <SystemTools />
+    </>
+  );
+}
+
+/** Admin: back up now and test problem emails. */
+function SystemTools() {
+  const { auth, toast, env } = useApp();
+  const [busy, setBusy] = useState<'' | 'backup' | 'alert'>('');
+  const [last, setLast] = useState('');
+  if (env === 'local') return null;
+  const run = async (kind: 'backup' | 'alert') => {
+    setBusy(kind);
+    const r = await auth.call(kind === 'backup' ? '/api/backups/run' : '/api/ops/test');
+    setBusy('');
+    if (r.error) return toast(r.error);
+    if (kind === 'backup') setLast(`Saved ${String(r.key).split('/').pop()} (${Math.max(1, Math.round(Number(r.bytes) / 1024))} KB).`);
+    else setLast(`Test email sent to ${String(r.to)}. Check the inbox and spam folder.`);
+  };
+  return (
+    <>
+      <h3>System</h3>
+      <p className="small m0 mb8">The database is backed up every night at about 2 am. Back up now before a big change. Problems on the server are emailed to Allyfe.</p>
+      <div className="row">
+        <button className="btn secondary grow" disabled={!!busy} aria-busy={busy === 'backup'} onClick={() => run('backup')}>
+          {busy === 'backup' ? 'Backing up…' : 'Back up now'}
+        </button>
+        <button className="btn secondary grow" disabled={!!busy} aria-busy={busy === 'alert'} onClick={() => run('alert')}>
+          {busy === 'alert' ? 'Sending…' : 'Send test alert'}
+        </button>
+      </div>
+      {last && <p className="small good-ink mt8">{last}</p>}
     </>
   );
 }

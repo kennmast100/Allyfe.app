@@ -63,7 +63,23 @@ export function fromRows(rows: { kind: string; id: string; data: unknown }[], me
  * and each save writes only the rows that changed, in one transaction with the new revision number.
  * Data saved by the older one-row layout (`allyfe_state`) is moved across on first start; that row is left as a backup.
  */
-export async function postgresStorage(url: string): Promise<Storage & { auth: AuthStore }> {
+/**
+ * Whether stored data saved by another version of the app can be used.
+ * Test servers start again from the demo data. With `keep` (production) older data is kept and carried
+ * forward (new fields are optional), and data from a newer version stops the server so nothing is overwritten.
+ */
+export function accepted<T extends { state: AppState }>(saved: T | null | undefined, keep: boolean): T | null {
+  if (!saved?.state) return null;
+  const v = saved.state.version;
+  if (v === STATE_VERSION) return saved;
+  if (!keep) return null;
+  if (typeof v === 'number' && v > STATE_VERSION) throw new Error(`The database was saved by a newer Allyfe (data version ${v}; this build is ${STATE_VERSION}). Deploy the newer build. Nothing was changed.`);
+  console.warn(`Carrying data version ${v} forward to ${STATE_VERSION}.`);
+  saved.state.version = STATE_VERSION;
+  return saved;
+}
+
+export async function postgresStorage(url: string, opts: { keepOnVersionChange?: boolean } = {}): Promise<Storage & { auth: AuthStore }> {
   const pool = new pg.Pool({ connectionString: url, max: 3, ssl: /localhost|127\.0\.0\.1|\.railway\.internal/.test(url) ? false : { rejectUnauthorized: false } });
   await pool.query('create table if not exists allyfe_auth (id int primary key, data jsonb not null, updated_at timestamptz not null default now())');
   await pool.query(`create table if not exists allyfe_records (
@@ -95,7 +111,7 @@ export async function postgresStorage(url: string): Promise<Storage & { auth: Au
         delete meta.rev;
         const r = await pool.query('select kind, id, data from allyfe_records');
         const state = fromRows(r.rows, meta);
-        if (state.version !== STATE_VERSION) return null;
+        if (!accepted({ state }, !!opts.keepOnVersionChange)) return null;
         const split = toRows(state);
         remember(split.rows, split.meta);
         return { state, rev };
@@ -106,7 +122,7 @@ export async function postgresStorage(url: string): Promise<Storage & { auth: Au
       const r = await pool.query('select rev, data from allyfe_state where id = 1');
       if (!r.rowCount) return null;
       const state = r.rows[0].data as AppState;
-      return state.version === STATE_VERSION ? { state, rev: r.rows[0].rev } : null;
+      return accepted({ state, rev: r.rows[0].rev as number }, !!opts.keepOnVersionChange);
     },
     async save(state, rev) {
       const { rows, meta } = toRows(state);
@@ -154,7 +170,7 @@ export async function postgresStorage(url: string): Promise<Storage & { auth: Au
 }
 
 /** File storage for local runs. Writes to a temp file first so a crash can't leave half a file. */
-export function fileStorage(path: string): Storage & { auth: AuthStore } {
+export function fileStorage(path: string, opts: { keepOnVersionChange?: boolean } = {}): Storage & { auth: AuthStore } {
   const authPath = path.replace(/\.json$/, '') + '.auth.json';
   return {
     auth: {
@@ -174,8 +190,9 @@ export function fileStorage(path: string): Storage & { auth: AuthStore } {
     async load() {
       try {
         const saved = JSON.parse(await readFile(path, 'utf8')) as { state: AppState; rev: number };
-        return saved.state?.version === STATE_VERSION ? saved : null;
-      } catch {
+        return accepted(saved, !!opts.keepOnVersionChange);
+      } catch (e) {
+        if (e instanceof Error && /newer Allyfe/.test(e.message)) throw e;
         return null;
       }
     },

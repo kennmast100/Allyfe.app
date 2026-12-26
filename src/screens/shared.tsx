@@ -349,16 +349,19 @@ export function Me() {
             <Icon name="chev" size={14} />
           </button>
         )}
-        <label className="card menu-row">
-          <Icon name="wifiOff" size={20} />
-          <span className="grow">Simulate offline</span>
-          <input type="checkbox" checked={forcedOffline} onChange={(e) => setForcedOffline(e.target.checked)} />
-        </label>
+        {env !== 'production' && (
+          <label className="card menu-row">
+            <Icon name="wifiOff" size={20} />
+            <span className="grow">Simulate offline</span>
+            <input type="checkbox" checked={forcedOffline} onChange={(e) => setForcedOffline(e.target.checked)} />
+          </label>
+        )}
       </div>
       <div className="stack mt14">
         <button className="btn secondary" onClick={() => auth.signOut()}>
           Sign out / switch account
         </button>
+        {env !== 'production' && (
         <button
           className="btn concern"
           onClick={() => {
@@ -367,10 +370,11 @@ export function Me() {
         >
           Reset demo data
         </button>
+        )}
       </div>
-      <p className="small center mt14">
-        {env === 'local' ? 'Data is saved on this device only.' : `Connected to Allyfe ${env}. Everyone testing sees the same data.`}
-      </p>
+      {env !== 'production' && (
+        <p className="small center mt14">{env === 'local' ? 'Data is saved on this device only.' : `Connected to Allyfe ${env}. Everyone testing sees the same data.`}</p>
+      )}
       <p className="small center mt14">
         <Logo size={18} />
         <br />
