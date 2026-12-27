@@ -332,7 +332,7 @@ export function ago(at: number, now = Date.now()) {
 }
 
 /** Full-screen photo viewer: job photos, community posts, profile pictures. */
-export function Lightbox({ media, start = 0, onClose, label = 'Photo' }: { media: string[]; start?: number; onClose: () => void; label?: string }) {
+export function Lightbox({ media, start = 0, onClose, label = 'Photo', watermark }: { media: string[]; start?: number; onClose: () => void; label?: string; watermark?: boolean }) {
   const [i, setI] = useState(start);
   const [fit, setFit] = useState(false);
   const many = media.length > 1;
@@ -346,6 +346,11 @@ export function Lightbox({ media, start = 0, onClose, label = 'Photo' }: { media
       </button>
       <div className="lb-pic">
         <Picture src={media[i]} alt={`${label} ${i + 1}`} />
+        {watermark && (
+          <span className="lb-mark" aria-hidden="true">
+            <Logo size={22} />
+          </span>
+        )}
       </div>
       {many && (
         <div className="lb-nav" onClick={(e) => e.stopPropagation()}>

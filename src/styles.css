@@ -134,8 +134,13 @@ input:disabled { background: var(--grey-soft); }
 .flip { transform: scaleX(-1); }
 
 /* ---------- people ---------- */
-.av { border-radius: 50%; overflow: hidden; flex: none; display: block; background: #eee; }
+.av { border-radius: 50%; overflow: hidden; flex: none; display: block; background: #eee; position: relative; }
 .av svg { display: block; width: 100%; height: 100%; }
+.av-in { display: block; width: 100%; height: 100%; }
+/* Allyfe watermark: a small mark on a frosted chip, inside the picture's lower right. */
+.av-mark { position: absolute; right: 13%; bottom: 9%; box-sizing: content-box; border-radius: 50%; background: rgba(255, 255, 255, 0.82); box-shadow: 0 1px 3px rgba(14, 31, 59, 0.28); pointer-events: none; display: block; }
+.av-mark svg { width: 100%; height: 100%; }
+.pro .ph .av-mark { right: 6%; bottom: 6%; border-radius: 30%; }
 .greet { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 12px; align-items: center; margin: 8px 0 14px; }
 .greet .hi { font-size: 13px; color: var(--muted); }
 .greet .nm { font-size: 21px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; }
@@ -755,3 +760,24 @@ button:not(:disabled):active, a:active, label.photo-in:active, [role='button']:a
 @media (prefers-reduced-motion: reduce) { .vr-dot { animation: none; } .vr-meter i, .vp-wave i, .vr-bar i { transition: none; } }
 
 .del-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; line-height: 1.45; }
+.lb-mark { position: absolute; right: 14px; bottom: 14px; background: rgba(255, 255, 255, 0.85); color: var(--midnight); border-radius: 999px; padding: 4px 10px 4px 6px; font-size: 13px; pointer-events: none; }
+.lb-mark .logo { font-size: 14px; gap: 5px; }
+
+/* Share my Allyfe link */
+.share-card { background: var(--midnight); color: #fff; border-radius: 26px; padding: 22px 20px 20px; display: flex; flex-direction: column; align-items: center; text-align: center; position: relative; overflow: hidden; }
+.share-card::before { content: ''; position: absolute; width: 220px; height: 220px; border-radius: 50%; background: var(--teal); opacity: 0.16; right: -70px; top: -80px; }
+.share-card::after { content: ''; position: absolute; width: 200px; height: 200px; border-radius: 50%; background: var(--orange); opacity: 0.14; left: -80px; bottom: -90px; }
+.share-card > * { position: relative; z-index: 1; }
+.share-top { display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 20px; margin-bottom: 14px; }
+.share-top em { font-style: normal; color: var(--orange); }
+.share-logo { width: 26px; height: 26px; display: inline-flex; }
+.share-logo svg, .share-qr-mark svg { width: 100%; height: 100%; }
+.share-card .av { border: 4px solid #fff; box-sizing: content-box; }
+.share-name { font-size: 20px; margin-top: 10px; }
+.share-who { font-size: 13px; opacity: 0.75; margin-top: 2px; }
+.share-qr { background: #fff; border-radius: 20px; padding: 16px; width: 210px; height: 210px; margin-top: 16px; position: relative; box-sizing: content-box; }
+.share-qr > span:first-child, .share-qr svg { display: block; width: 100%; height: 100%; }
+.share-qr-wait { display: block; width: 100%; height: 100%; border-radius: 10px; background: var(--grey-soft); }
+.share-qr-mark { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); background: #fff; border-radius: 10px; padding: 5px; }
+.share-scan { color: var(--orange); font-weight: 700; font-size: 13.5px; margin-top: 14px; }
+.share-url { font-size: 12px; opacity: 0.7; margin-top: 3px; word-break: break-all; }

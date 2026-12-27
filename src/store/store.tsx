@@ -33,6 +33,7 @@ export type Route =
   | { name: 'alerts' }
   | { name: 'terms' }
   | { name: 'deleteAccount' }
+  | { name: 'shareLink' }
   | { name: 'me' }
   | { name: 'support' }
   | { name: 'ticket'; ticketId: string }
@@ -42,6 +43,19 @@ export type Route =
 export type RouteName = Route['name'];
 
 const STORAGE_KEY = 'allyfe-state';
+/** Someone opened a shared Allyfe link (/p/<id>): open that page once they're signed in. */
+const OPEN_KEY = 'allyfe-open';
+if (typeof window !== 'undefined') {
+  const m = /^\/p\/([A-Za-z0-9_-]{1,64})\/?$/.exec(window.location.pathname);
+  if (m) {
+    try {
+      sessionStorage.setItem(OPEN_KEY, m[1]);
+    } catch {
+      /* private mode */
+    }
+    window.history.replaceState(null, '', '/' + window.location.search);
+  }
+}
 
 function load(): AppState {
   try {
@@ -445,6 +459,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const back = useCallback(() => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)), []);
 
   const user = state.sessionUserId ? state.users[state.sessionUserId] ?? null : null;
+  // A shared link opens the person's page as soon as the visitor is signed in and the page is known.
+  useEffect(() => {
+    let id: string | null = null;
+    try {
+      id = sessionStorage.getItem(OPEN_KEY);
+    } catch {
+      return;
+    }
+    if (!id || !state.sessionUserId) return;
+    const u = state.users[id];
+    if (!u) return;
+    sessionStorage.removeItem(OPEN_KEY);
+    if (u.id === state.sessionUserId) return;
+    if (u.role === 'artisan') setStack([{ name: 'home' }, { name: 'pro', id: u.id }]);
+    else if (u.role === 'vendor') setStack([{ name: 'home' }, { name: 'vendor', id: u.id }]);
+  }, [state.sessionUserId, state.users]);
+
   const value = useMemo<Ctx>(
     () => ({ state, user, dispatch, route: stack[stack.length - 1], go, back, canGoBack: stack.length > 1, toast, toastMsg, online, env, forcedOffline, setForcedOffline, auth }),
     [state, user, dispatch, stack, go, back, toast, toastMsg, online, env, forcedOffline, auth],

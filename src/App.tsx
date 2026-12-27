@@ -6,6 +6,7 @@ import type { User } from './domain/types';
 import { Applied, ArtisanHome, ArtisanJob, ArtisanJobs, ProfileEdit, QuoteForm, Verify, useStartDayJobs } from './screens/artisan';
 import { BidReview, ClientHome, ClientJob, Discover, JobPosted, PostJob, ProProfile, Projects, RateJob } from './screens/client';
 import { OrderDetail, Orders, RepHome, RepRequest, RepRequests, VendorHome, VendorProfile, VendorRecords } from './screens/supply';
+import { ShareLink } from './components/share';
 import { Alerts, Me, Offline, OfflineBanner, DeleteAccount, Terms, Wallet } from './screens/shared';
 import { Comments, Composer, Feed } from './screens/feed';
 import { AuthFlow } from './screens/auth';
@@ -82,6 +83,8 @@ function Screen({ route, user }: { route: Route; user: User }) {
       return <Terms />;
     case 'deleteAccount':
       return <DeleteAccount />;
+    case 'shareLink':
+      return <ShareLink />;
     case 'me':
       return <Me />;
     case 'support':

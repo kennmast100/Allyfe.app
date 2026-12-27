@@ -285,7 +285,7 @@ export function Me() {
           </button>
         )}
       </div>
-      {full && user.avatar.photo && <Lightbox media={[user.avatar.photo]} onClose={() => setFull(false)} label="Profile picture" />}
+      {full && user.avatar.photo && <Lightbox media={[user.avatar.photo]} onClose={() => setFull(false)} label="Profile picture" watermark />}
       {user.role === 'artisan' && (
         <div className="row tc mb12">
           <div className="card stat">
@@ -304,6 +304,13 @@ export function Me() {
             <Icon name="help" size={20} />
             <span className="grow">Help & complaints</span>
             <Icon name="chev" size={14} />
+          </button>
+        )}
+        {(user.role === 'artisan' || user.role === 'vendor' || user.role === 'client') && (
+          <button className="card menu-row" onClick={() => go({ name: 'shareLink' })}>
+            <Icon name="share" size={20} />
+            <span className="grow">Share my Allyfe link</span>
+            <span className="tag grey">QR code</span>
           </button>
         )}
         <button className="card menu-row" onClick={() => go({ name: 'wallet' })}>

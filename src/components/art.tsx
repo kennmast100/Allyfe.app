@@ -89,8 +89,27 @@ export const CategoryIcon = ({ cat }: { cat: Category }) => {
   return <Svg html={c.svg} className="cat-ic" style={{ background: c.bg, color: c.fg }} />;
 };
 
-export function Avatar({ spec, size }: { spec: AvatarSpec; size: number }) {
-  if (spec.photo) return <img className="av" src={spec.photo} alt="" style={{ width: size, height: size, objectFit: 'cover' }} />;
+/** Smallest picture that carries the Allyfe watermark; below this the mark would be an unreadable dot. */
+const WATERMARK_MIN = 36;
+
+/** A person's display picture (their photo, or the illustration), with the Allyfe watermark. */
+export function Avatar({ spec, size, watermark = true }: { spec: AvatarSpec; size: number; watermark?: boolean }) {
+  const inner = spec.photo ? (
+    <img className="av-in" src={spec.photo} alt="" style={{ objectFit: 'cover' }} />
+  ) : (
+    <Svg html={avatarSvg(spec)} className="av-in" />
+  );
+  const mark = watermark && size >= WATERMARK_MIN;
+  return (
+    <span className={'av' + (mark ? ' av-wm' : '')} style={{ width: size, height: size }}>
+      {inner}
+      {mark && <Svg html={MARK_SVG} className="av-mark" style={{ width: Math.round(size * 0.26), height: Math.round(size * 0.26), padding: Math.max(2, Math.round(size * 0.035)) }} />}
+    </span>
+  );
+}
+
+/** The illustrated avatar as SVG markup (also drawn into the share card). */
+export function avatarSvg(spec: AvatarSpec) {
   const hair = {
     short: '<path d="M20 25c0-8 6-12 12-12s12 4 12 12c-3-4-7-5-12-5s-9 1-12 5z" fill="#1F1A17"/>',
     long: '<path d="M18 30c-1-11 5-17 14-17s15 6 14 17c-2 6-3 10-3 14H21c0-4-1-8-3-14z" fill="#1F1A17"/>',
@@ -99,8 +118,7 @@ export function Avatar({ spec, size }: { spec: AvatarSpec; size: number }) {
   }[spec.hair];
   const backH = spec.hair === 'long' ? hair : '';
   const front = spec.hair === 'long' ? '' : hair;
-  const html = `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="${spec.bg}"/>${backH}<path d="M8 66c2-14 11-21 24-21s22 7 24 21z" fill="${spec.shirt}"/>${spec.vest ? '<path d="M21 47l5 19h-6l-4-16zM43 47l-5 19h6l4-16z" fill="#F59E0B"/>' : ''}<rect x="28" y="38" width="8" height="9" rx="3" fill="${spec.skin}"/><circle cx="32" cy="29" r="11.5" fill="${spec.skin}"/>${front}</svg>`;
-  return <Svg html={html} className="av" style={{ width: size, height: size }} />;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${spec.bg}"/>${backH}<path d="M8 66c2-14 11-21 24-21s22 7 24 21z" fill="${spec.shirt}"/>${spec.vest ? '<path d="M21 47l5 19h-6l-4-16zM43 47l-5 19h6l4-16z" fill="#F59E0B"/>' : ''}<rect x="28" y="38" width="8" height="9" rx="3" fill="${spec.skin}"/><circle cx="32" cy="29" r="11.5" fill="${spec.skin}"/>${front}</svg>`;
 }
 
 const SCENES: Record<string, string> = {
