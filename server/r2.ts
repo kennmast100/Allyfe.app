@@ -139,6 +139,7 @@ function mediaSlots(action: Record<string, any>): Slot[] {
   const many = (arr: any, folder: string): Slot[] => (Array.isArray(arr) ? arr.map((_, i) => ({ get: () => arr[i], set: (v: string) => (arr[i] = v), private: false, folder })) : []);
   switch (action.type) {
     case 'postJob':
+    case 'postMaterials':
       return [...many(action.draft?.media, 'jobs'), ...one(action.draft, 'voiceNote', 'voice')];
     case 'addApprentice':
       return one(action, 'photo', 'apprentices');

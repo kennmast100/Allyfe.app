@@ -228,6 +228,11 @@ export function PostCard({ post: p, onAuthor, full = false }: { post: Post; onAu
           </span>
         </div>
       )}
+      {p.stock && user?.role === 'client' && a.role === 'vendor' && !a.deletedAt && (
+        <button className="btn orange sm stock-buy" onClick={() => go({ name: 'buyMaterials', vendorId: a.id, postId: p.id, item: { name: p.stock!.name, unit: p.stock!.unit } })}>
+          Buy this · ask {a.name} for a price
+        </button>
+      )}
 
       <div className="ig-acts">
         <button className={'ig-act' + (liked ? ' liked' : '')} aria-pressed={liked} aria-label={liked ? 'Unlike' : 'Like'} onClick={() => like()}>

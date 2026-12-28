@@ -7,6 +7,7 @@ import { Applied, ArtisanHome, ArtisanJob, ArtisanJobs, ProfileEdit, QuoteForm, 
 import { BidReview, ClientHome, ClientJob, Discover, JobPosted, PostJob, ProProfile, Projects, RateJob } from './screens/client';
 import { OrderDetail, Orders, RepHome, RepRequest, RepRequests, VendorHome, VendorProfile, VendorRecords } from './screens/supply';
 import { ShareLink } from './components/share';
+import { BuyMaterials, MaterialsOrder } from './screens/materials';
 import { Alerts, Me, Offline, OfflineBanner, DeleteAccount, Terms, Wallet } from './screens/shared';
 import { Comments, Composer, Feed } from './screens/feed';
 import { AuthFlow } from './screens/auth';
@@ -15,7 +16,7 @@ import { SupervisorHome, SupervisorJob } from './screens/supervisor';
 import { HelpButton, SupportHome, TicketChat } from './screens/support';
 
 /** Screens that cannot work without a connection show the Offline screen instead. */
-const NEEDS_NETWORK: Route['name'][] = ['postJob', 'bid', 'quote', 'composer', 'verify', 'rate', 'order', 'profileEdit'];
+const NEEDS_NETWORK: Route['name'][] = ['postJob', 'buyMaterials', 'bid', 'quote', 'composer', 'verify', 'rate', 'order', 'profileEdit'];
 
 function Screen({ route, user }: { route: Route; user: User }) {
   const { state } = useApp();
@@ -43,7 +44,8 @@ function Screen({ route, user }: { route: Route; user: User }) {
       if (user.role === 'admin') return <AdminCase job={job} />;
       if (user.role === 'supervisor') return <SupervisorJob job={job} />;
       if (user.role === 'rep') return job.supply ? <RepRequest job={job} /> : <RepRequests />;
-      return user.role === 'client' ? <ClientJob job={job} /> : <ArtisanJob job={job} />;
+      if (user.role === 'client') return job.materials && job.supply ? <MaterialsOrder job={job} /> : <ClientJob job={job} />;
+      return <ArtisanJob job={job} />;
     }
     case 'bid':
       return <BidReview jobId={route.jobId} bidId={route.bidId} />;
@@ -85,6 +87,8 @@ function Screen({ route, user }: { route: Route; user: User }) {
       return <DeleteAccount />;
     case 'shareLink':
       return <ShareLink />;
+    case 'buyMaterials':
+      return user.role === 'client' ? <BuyMaterials vendorId={route.vendorId} postId={route.postId} item={route.item} /> : <Projects />;
     case 'me':
       return <Me />;
     case 'support':

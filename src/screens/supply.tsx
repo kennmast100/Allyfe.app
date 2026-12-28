@@ -4,7 +4,8 @@
  * tracked on its own from sourcing to delivery.
  */
 import { useState } from 'react';
-import { Avatar, Icon } from '../components/art';
+import { Avatar, Icon, Picture } from '../components/art';
+import { VoiceNote } from '../components/voice';
 import { BackBar, Empty, MapLink, Notice, TopBar, dayLabel, ago, timeAgo } from '../components/ui';
 import { vendorServes } from '../domain/actions';
 import { MATERIAL_REJECT_REASONS, SUPPLY_STATUS_LABEL, clientFeePercent, combineOffers, compareOffers, formatNaira, fullAddress, planDue, poTotal, serviceName, supplyFunds, supplyNeed, paidOut, autoReleaseAt } from '../domain/rules';
@@ -115,7 +116,7 @@ function PlanSummary({ supply, job, viewer }: { supply: Supply; job: Job; viewer
           );
         })}
         <div className="q-row sub">
-          <span>Delivery to site (by Allyfe)</span>
+          <span>{job.materials ? 'Delivery (by the vendor)' : 'Delivery to site (by Allyfe)'}</span>
           <b>{formatNaira(p.delivery)}</b>
         </div>
         <div className="q-row tot">
@@ -137,7 +138,7 @@ function PlanSummary({ supply, job, viewer }: { supply: Supply; job: Job; viewer
               </div>
             )}
             <div className="q-row sub">
-              <span>Allyfe service fee ({clientFeePercent(job.tier)} · {job.tier} job)</span>
+              <span>Allyfe service fee ({clientFeePercent(job.tier)}{job.materials ? '' : ` · ${job.tier} job`})</span>
               <b>{formatNaira(p.allyfeFee)}</b>
             </div>
             <div className="q-row tot pay">
@@ -369,12 +370,17 @@ export function SupplyPanel({ job, viewer }: { job: Job; viewer: 'client' | 'art
         )}
       </div>
       <SupplyStages supply={sp} />
-      {sp.status === 'sourcing' && !p && live.length > 0 && (
+      {sp.status === 'sourcing' && !p && live.length > 0 && !(job.materials && !job.materials.withRep) && (
         <p className="small m0">
           Part of the list is already ordered. {rep ? first(rep.name) : 'Your representative'} is finding a vendor for what's left and will send {viewer === 'client' ? 'you' : 'the client'} a quotation for it.
         </p>
       )}
-      {sp.status === 'sourcing' && !p && !live.length && (
+      {sp.status === 'sourcing' && !p && !live.length && job.materials && job.materials.withRep && (
+        <p className="small m0">
+          Verified vendors across Nigeria are sending their prices with delivery. {rep ? `${rep.name}, your Allyfe representative,` : 'Your Allyfe representative'} checks the price, quality and delivery of every offer and sends you the best one to pay. Nothing is bought before you pay.
+        </p>
+      )}
+      {sp.status === 'sourcing' && !p && !live.length && !job.materials && (
         <p className="small m0">
           Market vendors are adding today's unit prices for the items in stock. {rep ? `${rep.name}, your Allyfe representative,` : 'Your Allyfe representative'} picks the best vendor and sends {viewer === 'client' ? 'you' : 'the client'} the total to pay. Nothing is bought before {viewer === 'client' ? 'you pay' : 'the client pays'}.
         </p>
@@ -409,7 +415,7 @@ export function SupplyPanel({ job, viewer }: { job: Job; viewer: 'client' | 'art
             <div className="focus warn mt8">
               <h4>Pay to start delivery</h4>
               <p>
-                {rep ? first(rep.name) : 'Your representative'} picked the best price from the market.
+                {rep ? first(rep.name) : 'Your representative'} picked the best {job.materials ? 'price and quality' : 'price from the market'}.
                 {p.substitutions > 0 && !waitingArtisan && (
                   <>
                     {' '}
@@ -512,7 +518,7 @@ function VendorJobCard({ job: j, label, tone }: { job: Job; label: string; tone:
           {sp.ref} · {sp.lines.length} item{sp.lines.length === 1 ? '' : 's'}
         </b>
         <div className="small">
-          {serviceName(j.category)} · {client.area.split(',')[0]} · needed by {dayLabel(j.scheduledDay!)}
+          {j.materials ? `Materials order · ${client.area.split(',')[0]}, ${j.city}` : `${serviceName(j.category)} · ${client.area.split(',')[0]} · needed by ${dayLabel(j.scheduledDay!)}`}
         </div>
         <span className={'tag ' + tone}>{label}</span>
       </div>
@@ -688,14 +694,47 @@ export function OrderDetail({ jobId }: { jobId: string }) {
   return (
     <>
       <BackBar label="Supply" />
-      <h2>Supply request {sp.ref}</h2>
+      <h2>{j.materials ? `Materials order ${sp.ref}` : `Supply request ${sp.ref}`}</h2>
       <p className="sub">
-        {serviceName(j.category)} job · {client.area} · needed by {dayLabel(j.scheduledDay!)}
+        {j.materials ? `${j.title} · from ${client.area.split(',')[0]}, ${j.city}${j.materials.vendorId ? ' · asked of you only' : ''}` : `${serviceName(j.category)} job · ${client.area} · needed by ${dayLabel(j.scheduledDay!)}`}
       </p>
+      {j.materials && (j.desc || j.voiceNote || j.media.length > 0) && (
+        <div className="card mb8">
+          {j.desc && <p className="m0">{j.desc}</p>}
+          {j.voiceNote && <VoiceNote src={j.voiceNote} from={first(client.name)} />}
+          {j.media.length > 0 && (
+            <div className="thumbs mt8">
+              {j.media.map((x, i) => (
+                <div key={i} className="thumb">
+                  <Picture src={x} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div className="card">
         <dl className="summary m0">
-          <dt>Pickup</dt>
-          <dd>Allyfe collects from your shop and delivers to the client ({client.area}).</dd>
+          <dt>{j.materials ? 'Delivery' : 'Pickup'}</dt>
+          <dd>
+            {j.materials ? (
+              j.addr ? (
+                <>
+                  You deliver to {client.name} · {client.phone} · {j.addr.includes(j.city) ? j.addr : `${j.addr}, ${j.city}`}
+                  {j.geo && (
+                    <>
+                      <br />
+                      <MapLink geo={j.geo} />
+                    </>
+                  )}
+                </>
+              ) : (
+                `You deliver to ${client.area && !client.area.includes(j.city) ? client.area + ', ' + j.city : client.area || j.city}. The full address and the client's number come with the purchase order.`
+              )
+            ) : (
+              `Allyfe collects from your shop and delivers to the client (${client.area}).`
+            )}
+          </dd>
           {rep && (
             <>
               <dt>Your contact at Allyfe</dt>
@@ -721,7 +760,11 @@ export function OrderDetail({ jobId }: { jobId: string }) {
       {canOffer && <OfferForm key={myOffer?.id ?? 'new'} job={j} existing={myOffer} />}
       {!canOffer && !myOffer && !myOrders.length && <Notice>This request is fully sourced.</Notice>}
       {!myOrders.length && !canOffer && myOffer && <p className="small mt8">Your offer is in a plan waiting for approval.</p>}
-      <p className="small mt10">🔒 You deal only with the Allyfe representative, never the client directly. Allyfe picks up the stock you confirm and delivers it.</p>
+      <p className="small mt10">
+        {j.materials
+          ? `🔒 Allyfe holds the client's payment. You're paid to your bank, with your delivery fee, when the client confirms the delivery (or automatically 3 days after you set out).`
+          : '🔒 You deal only with the Allyfe representative, never the client directly. Allyfe picks up the stock you confirm and delivers it.'}
+      </p>
       {canOffer && myOffer && (
         <button className="btn secondary mt8" onClick={() => dispatch({ type: 'withdrawOffer', jobId: j.id }, 'Offer withdrawn.')}>
           Withdraw my offer
@@ -754,16 +797,22 @@ function MyOffer({ job, offer }: { job: Job; offer: SupplyOffer }) {
               </div>
             );
           })}
+          {job.materials && (
+            <div className="q-row sub">
+              <span>Your delivery fee</span>
+              <b>{offer.deliveryFee ? formatNaira(offer.deliveryFee) : 'Free'}</b>
+            </div>
+          )}
           <div className="q-row sub">
-            <span>Ready for Allyfe pickup</span>
+            <span>{job.materials ? 'Delivered' : 'Ready for Allyfe pickup'}</span>
             <span>{offer.deliveryDays === 0 ? 'same day' : `within ${offer.deliveryDays} day${offer.deliveryDays > 1 ? 's' : ''}`}</span>
           </div>
           <div className="q-row tot">
             <span>{offer.items.length === sp.lines.length ? 'Full offer' : `Partial offer · ${offer.items.length} of ${sp.lines.length} items`}</span>
-            <b>{formatNaira(total)}</b>
+            <b>{formatNaira(total + (job.materials ? offer.deliveryFee : 0))}</b>
           </div>
         </div>
-        <div className="small mt6">Sent {ago(offer.at)}. The representative is comparing offers.</div>
+        <div className="small mt6">Sent {ago(offer.at)}. {job.materials && !job.materials.withRep ? 'The client is comparing prices.' : 'The representative is comparing offers.'}</div>
       </div>
     </>
   );
@@ -774,15 +823,19 @@ function OfferForm({ job, existing }: { job: Job; existing?: SupplyOffer }) {
   const sp = job.supply!;
   const need = supplyNeed(sp);
   const open = sp.lines.filter((l) => need[l.id] > 0);
+  const { state } = useApp();
+  // Ordered from the vendor's own stock post: start from the price they advertised.
+  const posted = job.materials?.postId ? state.posts.find((p) => p.id === job.materials!.postId)?.stock : undefined;
   const [rows, setRows] = useState(() =>
     Object.fromEntries(
       open.map((l) => {
         const it = existing?.items.find((i) => i.lineId === l.id);
-        return [l.id, { on: !!it || !existing, qty: String(it?.qty ?? need[l.id]), price: it ? String(it.unitPrice) : '', sub: it?.substitute ?? '', subOn: !!it?.substitute }];
+        return [l.id, { on: !!it || !existing, qty: String(it?.qty ?? need[l.id]), price: it ? String(it.unitPrice) : posted && posted.name.trim().toLowerCase() === l.name.trim().toLowerCase() && posted.price ? String(posted.price) : '', sub: it?.substitute ?? '', subOn: !!it?.substitute }];
       }),
     ),
   );
   const [days, setDays] = useState(existing ? String(existing.deliveryDays) : '1');
+  const [fee, setFee] = useState(existing && job.materials ? String(existing.deliveryFee) : '');
   const [note, setNote] = useState(existing?.note ?? '');
   const fullExisting = !!existing && open.every((l) => existing.items.some((i) => i.lineId === l.id && i.qty === need[l.id]));
   const [mode, setMode] = useState<'all' | 'part' | null>(existing ? (fullExisting ? 'all' : 'part') : null);
@@ -832,8 +885,8 @@ function OfferForm({ job, existing }: { job: Job; existing?: SupplyOffer }) {
       </div>
       {mode && (
         <p className="small m0 mb8 mt10">
-          Prices change, so the artisan's list has no prices: add today's unit price for each item and the app works out the amount.
-          {mode === 'part' ? " Untick what you don't have, or lower the quantity to what's in store." : ''} Can't match the spec? Offer a substitute; the artisan is notified.
+          Prices change, so the {job.materials ? "client's" : "artisan's"} list has no prices: add today's unit price for each item and the app works out the amount.
+          {mode === 'part' ? " Untick what you don't have, or lower the quantity to what's in store." : ''} Can't match the spec? Offer a substitute; {job.materials ? 'the client sees it before buying' : 'the artisan is notified'}.
         </p>
       )}
       {mode && (
@@ -881,13 +934,22 @@ function OfferForm({ job, existing }: { job: Job; existing?: SupplyOffer }) {
           );
         })}
       </div>
+      {job.materials && (
+        <>
+          <label className="f" htmlFor="ofee">
+            Your delivery fee to {job.city} (₦)
+          </label>
+          <input id="ofee" type="text" inputMode="numeric" placeholder="0 if delivery is free" value={fee} onChange={(e) => setFee(e.target.value.replace(/\D/g, ''))} />
+          <p className="small mt6">You deliver to the client. Include transport and loading; the client sees it with your price.</p>
+        </>
+      )}
       <label className="f" htmlFor="odays">
-        Ready for Allyfe pickup within (days)
+        {job.materials ? 'Delivered within (days)' : 'Ready for Allyfe pickup within (days)'}
       </label>
       <input id="odays" type="text" inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
-      <p className="small mt6">You don't deliver: Allyfe's representative arranges pickup from your shop and delivery to the client.</p>
+      {!job.materials && <p className="small mt6">You don't deliver: Allyfe's representative arranges pickup from your shop and delivery to the client.</p>}
       <label className="f" htmlFor="onote">
-        Note for the representative <em>(optional)</em>
+        Note for the {job.materials && !job.materials.withRep ? 'client' : 'representative'} <em>(optional)</em>
       </label>
       <textarea id="onote" placeholder="Brand, stock condition, when it can be picked up…" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
       <button
@@ -898,14 +960,15 @@ function OfferForm({ job, existing }: { job: Job; existing?: SupplyOffer }) {
               type: 'submitOffer',
               jobId: job.id,
               deliveryDays: num(days),
+              ...(job.materials ? { deliveryFee: fee === '' ? -1 : num(fee) } : {}),
               note,
               items: open.filter((l) => rows[l.id].on).map((l) => ({ lineId: l.id, qty: num(rows[l.id].qty), unitPrice: num(rows[l.id].price), ...(rows[l.id].subOn && rows[l.id].sub.trim() ? { substitute: rows[l.id].sub } : {}) })),
             },
-            'Offer sent to the Allyfe representative.',
+            job.materials && !job.materials.withRep ? 'Price sent to the client.' : 'Offer sent to the Allyfe representative.',
           )
         }
       >
-        {existing ? 'Update offer' : 'Send offer'} · {formatNaira(total)}
+        {existing ? 'Update offer' : 'Send offer'} · {formatNaira(total + (job.materials ? num(fee) : 0))}
       </button>
       </>
       )}
@@ -948,6 +1011,8 @@ function VendorOrderActions({ job, order }: { job: Job; order: PurchaseOrder }) 
         )}
       </div>
     );
+  if (order.status === 'confirmed' && job.materials) return <VendorDeliver job={job} order={order} />;
+  if (order.status === 'dispatched' && job.materials) return <p className="small mt8">On the way to the client. You're paid to your bank, with your delivery fee, for what the client accepts (or automatically 3 days after you set out if they don't reply).</p>;
   if (order.status === 'confirmed')
     return (
       <div className="card inset mt10">
@@ -967,6 +1032,24 @@ function VendorOrderActions({ job, order }: { job: Job; order: PurchaseOrder }) 
     );
   if (order.status === 'dispatched') return <p className="small mt8">Picked up by Allyfe. You're paid to your bank for what the client accepts on delivery (or automatically 3 days after pickup if the client doesn't reply).</p>;
   return null;
+}
+
+/** Materials orders: the vendor delivers to the client and records it. */
+function VendorDeliver({ job, order }: { job: Job; order: PurchaseOrder }) {
+  const { dispatch } = useApp();
+  const [details, setDetails] = useState('');
+  return (
+    <div className="card inset mt10">
+      <b className="t13">Deliver to the client</b>
+      <p className="small m0">
+        Deliver to {job.addr ? (job.addr.includes(job.city) ? job.addr : `${job.addr}, ${job.city}`) : job.city}. When you set out, add who is bringing it and when: the client is told and checks the goods on arrival.
+      </p>
+      <input type="text" aria-label="Delivery details" placeholder="e.g. Our van · driver Sunday 0803 555 0101 · arriving Friday 2pm" value={details} onChange={(e) => setDetails(e.target.value)} />
+      <button className="btn primary" onClick={() => dispatch({ type: 'dispatchPO', jobId: job.id, poId: order.id, waybill: details }, 'The client has been told it is on the way.') && setDetails('')}>
+        On the way to the client
+      </button>
+    </div>
+  );
 }
 
 /* ================= REPRESENTATIVE ================= */
@@ -1006,7 +1089,7 @@ function RepJobCard({ job: j }: { job: Job }) {
           {sp.ref} · {j.title}
         </b>
         <div className="small">
-          {state.users[j.clientId].name} · {serviceName(j.category)} · start {dayLabel(j.scheduledDay!)}
+          {state.users[j.clientId].name} · {j.materials ? 'Materials only' : `${serviceName(j.category)} · start ${dayLabel(j.scheduledDay!)}`}
         </div>
         <span className={'tag ' + tone}>{next}</span>
         {unanswered > 0 && !['complete', 'cancelled'].includes(sp.status) && <span className="tag orange ml6">{unanswered} message{unanswered > 1 ? 's' : ''} to answer</span>}
@@ -1151,7 +1234,7 @@ export function RepRequest({ job: j }: { job: Job }) {
       <BackBar label="Requests" />
       <h2>{sp.ref}</h2>
       <p className="sub">
-        {j.title} · {serviceName(j.category)} · start {dayLabel(j.scheduledDay!)}
+        {j.title} · {j.materials ? 'Materials only · the vendor delivers' : `${serviceName(j.category)} · start ${dayLabel(j.scheduledDay!)}`}
       </p>
       <SupplyStages supply={sp} />
       <div className="card">
@@ -1174,8 +1257,21 @@ export function RepRequest({ job: j }: { job: Job }) {
               </dd>
             </>
           )}
-          <dt>Workmanship (artisan)</dt>
-          <dd>{formatNaira(j.serviceFee ?? 0)}</dd>
+          {!j.materials && (
+            <>
+              <dt>Workmanship (artisan)</dt>
+              <dd>{formatNaira(j.serviceFee ?? 0)}</dd>
+            </>
+          )}
+          {j.materials && (j.desc || j.voiceNote) && (
+            <>
+              <dt>Client's note</dt>
+              <dd>
+                {j.desc}
+                {j.voiceNote && <VoiceNote src={j.voiceNote} from={first(client.name)} />}
+              </dd>
+            </>
+          )}
           <dt>Held by Allyfe</dt>
           <dd>{j.escrow ? `${formatNaira(j.escrow)}${held ? ` (${formatNaira(held)} free for materials)` : ''}` : 'Nothing yet: the client pays when you send the quotation'}</dd>
         </dl>
@@ -1202,23 +1298,27 @@ export function RepRequest({ job: j }: { job: Job }) {
       {!p && Object.values(need).some((q) => q > 0) && (
         <>
           <h3>Vendor prices ({offers.length})</h3>
-          {!offers.length && <Empty title="No prices yet">Matching vendors in {j.city} have been asked to add their unit prices.</Empty>}
+          {!offers.length && <Empty title="No prices yet">{j.materials ? 'Verified vendors across Nigeria have been asked for their prices with delivery.' : `Matching vendors in ${j.city} have been asked to add their unit prices.`}</Empty>}
           <div className="list">
             {offers.map((o) => (
-              <OfferCard key={o.id} supply={sp} offer={o} />
+              <OfferCard key={o.id} supply={sp} offer={o} materials={!!j.materials} />
             ))}
           </div>
           {offers.length > 0 && (
             <>
               <h3>Pick the best vendor</h3>
-              <p className="small m0 mb8">Send one vendor's complete supply, or tick the vendors you want to combine. Nothing is allocated twice. The client sees the total and pays; they never deal with the vendor.</p>
-              <div className="card inset mb8">
+              <p className="small m0 mb8">
+                {j.materials
+                  ? "Send the client the best price and quality. Each vendor's own delivery fee is included."
+                  : "Send one vendor's complete supply, or tick the vendors you want to combine. Nothing is allocated twice. The client sees the total and pays; they never deal with the vendor."}
+              </p>
+              {!j.materials && <div className="card inset mb8">
                 <label className="f mt0" htmlFor="rdel">
                   Delivery fee (Allyfe pickup and delivery to site)
                 </label>
                 <input id="rdel" type="text" inputMode="numeric" placeholder="₦ 0 if free" value={delivery} onChange={(e) => setDelivery(e.target.value)} />
                 <span className="small">Covers collecting from every vendor in the option you pick and delivering to {fullAddress(j)}.</span>
-              </div>
+              </div>}
               {options.length > 0 && (
                 <div className="list">
                   {options.map((o, i) => (
@@ -1346,7 +1446,9 @@ export function RepRequest({ job: j }: { job: Job }) {
 }
 
 /** Materials, Allyfe delivery and what the client would pay for one sourcing option. */
-function OptionMoney({ j, o, deliveryFee }: { j: Job; o: SupplyOption; deliveryFee: number }) {
+function OptionMoney({ j, o, deliveryFee: repFee }: { j: Job; o: SupplyOption; deliveryFee: number }) {
+  // Materials orders: each vendor delivers for the fee in their offer.
+  const deliveryFee = j.materials ? o.delivery : repFee;
   return (
     <>
       <div className="money mt6">
@@ -1355,7 +1457,7 @@ function OptionMoney({ j, o, deliveryFee }: { j: Job; o: SupplyOption; deliveryF
           <b>{formatNaira(o.materials)}</b>
         </div>
         <div>
-          <span>Delivery by Allyfe ({o.vendorIds.length} pickup{o.vendorIds.length > 1 ? 's' : ''})</span>
+          <span>{j.materials ? `Delivery by the vendor${o.vendorIds.length > 1 ? 's' : ''}` : `Delivery by Allyfe (${o.vendorIds.length} pickup${o.vendorIds.length > 1 ? 's' : ''})`}</span>
           <b>{formatNaira(deliveryFee)}</b>
         </div>
         <div className="tot">
@@ -1373,7 +1475,7 @@ function OptionMoney({ j, o, deliveryFee }: { j: Job; o: SupplyOption; deliveryF
   );
 }
 
-function OfferCard({ supply, offer }: { supply: Supply; offer: SupplyOffer }) {
+function OfferCard({ supply, offer, materials }: { supply: Supply; offer: SupplyOffer; materials?: boolean }) {
   const { state, go } = useApp();
   const v = state.users[offer.vendorId] as Vendor;
   const rec = vendorRecord(state, v.id);
@@ -1412,13 +1514,19 @@ function OfferCard({ supply, offer }: { supply: Supply; offer: SupplyOffer }) {
             </div>
           );
         })}
+        {materials && (
+          <div className="q-row sub">
+            <span>Vendor's delivery fee</span>
+            <b>{offer.deliveryFee ? formatNaira(offer.deliveryFee) : 'Free'}</b>
+          </div>
+        )}
         <div className="q-row sub">
-          <span>Ready for pickup</span>
+          <span>{materials ? 'Delivered' : 'Ready for pickup'}</span>
           <span>{offer.deliveryDays === 0 ? 'same day' : `within ${offer.deliveryDays} day${offer.deliveryDays > 1 ? 's' : ''}`}</span>
         </div>
         <div className="q-row tot">
           <span>Offer total</span>
-          <b>{formatNaira(total)}</b>
+          <b>{formatNaira(total + (materials ? offer.deliveryFee : 0))}</b>
         </div>
       </div>
       {offer.note && <p className="small m6">“{offer.note}”</p>}
@@ -1459,7 +1567,7 @@ export function VendorRecords() {
 }
 
 export function VendorProfile({ id }: { id: string }) {
-  const { state } = useApp();
+  const { state, user, go } = useApp();
   const v = state.users[id] as Vendor;
   if (!v) return <BackBar />;
   const r = vendorRecord(state, id);
@@ -1476,6 +1584,11 @@ export function VendorProfile({ id }: { id: string }) {
           <div className="small">Owner: {v.ownerName}</div>
         </div>
       </div>
+      {user?.role === 'client' && v.verification.status === 'verified' && (
+        <button className="btn primary mt12" onClick={() => go({ name: 'buyMaterials', vendorId: v.id })}>
+          Buy from {v.name}
+        </button>
+      )}
       <div className="row tc mt14">
         {[
           [r.fulfilment == null ? '–' : r.fulfilment + '%', 'fulfilment'],

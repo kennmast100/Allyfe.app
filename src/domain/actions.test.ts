@@ -1384,3 +1384,113 @@ describe('voice notes', () => {
     expect(() => as(fixtureState(T0), 'c-kenneth', { type: 'postJob', draft: draft({ voiceNote: 'https://evil.example/x.exe' }) })).toThrow(/voice note/);
   });
 });
+
+describe('buying materials only', () => {
+  const mdraft = (over: Partial<import('./actions').MaterialsDraft> = {}): import('./actions').MaterialsDraft => ({
+    title: 'Cement and blocks for my fence',
+    desc: 'Dangote cement and 6-inch blocks, delivered to the gate.',
+    addr: '12 Woji Road',
+    media: [],
+    lines: [
+      { name: 'Dangote cement', qty: 10, unit: 'bag' },
+      { name: '6-inch blocks', qty: 200, unit: 'block' },
+    ],
+    withRep: false,
+    ...over,
+  });
+  const order = (over = {}) => {
+    at(T0);
+    const s = as(fixtureState(T0), 'c-kenneth', { type: 'postMaterials', draft: mdraft(over) });
+    return { s, j: s.jobs[0] };
+  };
+  const offer = (s: AppState, jobId: string, vendorId: string, cement: number, blocks: number, deliveryFee: number) => {
+    const [l1, l2] = J(s, jobId).supply!.lines;
+    return as(s, vendorId, { type: 'submitOffer', jobId, items: [{ lineId: l1.id, qty: 10, unitPrice: cement }, { lineId: l2.id, qty: 200, unitPrice: blocks }], deliveryFee, deliveryDays: 2, note: '' });
+  };
+
+  it('goes to verified vendors in every city, with no artisan', () => {
+    const { s, j } = order();
+    expect(j.materials).toEqual({ withRep: false });
+    expect(j.status).toBe('awarded');
+    expect(j.artisanId).toBeUndefined();
+    expect(j.supply!.ref).toMatch(/^MO-/);
+    // A Lagos vendor and an Abuja vendor are both asked, though the client is in Port Harcourt.
+    expect(s.alerts['v-tradefair']?.[0].jobId).toBe(j.id);
+    expect(s.alerts['v-wuse']?.[0].jobId).toBe(j.id);
+    expect(viewFor(s, 'v-tradefair').jobs.some((x) => x.id === j.id)).toBe(true);
+    // Vendors see what to price but not the address until they have an order.
+    const seen = viewFor(s, 'v-tradefair').jobs.find((x) => x.id === j.id)!;
+    expect(seen.desc).toContain('Dangote');
+    expect(seen.addr).toBe('');
+    // No representative on a direct order.
+    expect(viewFor(s, 'r-ifeoma').jobs.some((x) => x.id === j.id)).toBe(false);
+  });
+
+  it('without a representative the client compares and buys; the vendor delivers and is paid with delivery', () => {
+    let { s, j } = order();
+    expect(() => offer(s, j.id, 'v-tradefair', 9000, 500, -1)).toThrow(/delivery fee/);
+    s = offer(s, j.id, 'v-tradefair', 9000, 500, 15000); // 90,000 + 100,000 + 15,000 = 205,000
+    s = offer(s, j.id, 'v-mile3', 9500, 480, 5000); // 95,000 + 96,000 + 5,000 = 196,000
+    expect(s.alerts['c-kenneth'][0].text).toContain('Mile 3');
+    const cv = viewFor(s, 'c-kenneth').jobs.find((x) => x.id === j.id)!;
+    expect(cv.supply!.offers.length).toBe(2);
+    expect(() => as(s, 'r-ifeoma', { type: 'recommendPlan', jobId: j.id, kind: 'single', vendorId: 'v-mile3' })).toThrow(/directly/);
+    const before = flow(s, 'c-kenneth');
+    s = as(s, 'c-kenneth', { type: 'buyOffer', jobId: j.id, vendorId: 'v-mile3' });
+    j = J(s, j.id);
+    // 196,000 + 5% Allyfe fee
+    expect(before - flow(s, 'c-kenneth')).toBe(196000 + 9800);
+    const o = j.supply!.orders[0];
+    expect(o.vendorId).toBe('v-mile3');
+    // The other vendor is told and their price closed.
+    expect(j.supply!.offers.find((x) => x.vendorId === 'v-tradefair')!.status).toBe('withdrawn');
+    expect(s.alerts['v-tradefair'][0].text).toContain('another vendor');
+    expect(o.deliveryFee).toBe(5000);
+    // The vendor now sees the address and delivers.
+    expect(viewFor(s, 'v-mile3').jobs.find((x) => x.id === j.id)!.addr).toBe('12 Woji Road');
+    s = as(s, 'v-mile3', { type: 'confirmPO', jobId: j.id, poId: o.id, confirmed: {} });
+    expect(() => as(s, 'v-tradefair', { type: 'dispatchPO', jobId: j.id, poId: o.id, waybill: 'x' })).toThrow();
+    s = as(s, 'v-mile3', { type: 'dispatchPO', jobId: j.id, poId: o.id, waybill: 'Our van · 0803 000 1414 · 3pm' });
+    s = as(s, 'c-kenneth', { type: 'receivePO', jobId: j.id, poId: o.id, received: {} });
+    j = J(s, j.id);
+    expect(j.status).toBe('completed');
+    expect(paid(s, 'v-mile3') - paid(fixtureState(T0), 'v-mile3')).toBe(196000);
+    expect(j.escrow).toBe(0);
+  });
+
+  it('with a representative the best price and quality comes from the rep', () => {
+    let { s, j } = order({ withRep: true });
+    expect(j.supply!.repId).toBe('r-ifeoma');
+    s = offer(s, j.id, 'v-tradefair', 9000, 500, 15000);
+    s = offer(s, j.id, 'v-mile3', 9500, 480, 5000);
+    // The client doesn't see the vendors' offers, and can't buy directly.
+    expect(viewFor(s, 'c-kenneth').jobs.find((x) => x.id === j.id)!.supply!.offers.length).toBe(0);
+    expect(() => as(s, 'c-kenneth', { type: 'buyOffer', jobId: j.id, vendorId: 'v-mile3' })).toThrow(/representative/);
+    s = as(s, 'r-ifeoma', { type: 'recommendPlan', jobId: j.id, kind: 'single', vendorId: 'v-mile3' });
+    expect(J(s, j.id).supply!.plan!.delivery).toBe(5000);
+    s = as(s, 'c-kenneth', { type: 'clientReviewSupply', jobId: j.id, ok: true, note: '' });
+    j = J(s, j.id);
+    const o = j.supply!.orders[0];
+    s = as(s, 'v-mile3', { type: 'confirmPO', jobId: j.id, poId: o.id, confirmed: {} }, { type: 'dispatchPO', jobId: j.id, poId: o.id, waybill: 'Van at 3pm' });
+    s = as(s, 'c-kenneth', { type: 'receivePO', jobId: j.id, poId: o.id, received: {} });
+    expect(J(s, j.id).status).toBe('completed');
+    expect(paid(s, 'v-mile3') - paid(fixtureState(T0), 'v-mile3')).toBe(196000);
+  });
+
+  it("buying from a vendor's post asks that vendor only", () => {
+    const { s, j } = order({ vendorId: 'v-tradefair', withRep: true });
+    expect(j.materials).toEqual({ withRep: false, vendorId: 'v-tradefair' });
+    expect(s.alerts['v-mile3']?.[0]?.jobId).not.toBe(j.id);
+    expect(viewFor(s, 'v-mile3').jobs.some((x) => x.id === j.id)).toBe(false);
+    expect(() => offer(s, j.id, 'v-mile3', 1, 1, 0)).toThrow(/another vendor/);
+    expect(() => offer(s, j.id, 'v-tradefair', 9000, 500, 0)).not.toThrow();
+  });
+
+  it('the client can cancel before buying', () => {
+    let { s, j } = order();
+    s = offer(s, j.id, 'v-mile3', 9500, 480, 5000);
+    s = as(s, 'c-kenneth', { type: 'cancelJob', jobId: j.id });
+    expect(J(s, j.id).status).toBe('cancelled');
+    expect(J(s, j.id).supply!.offers.every((o) => o.status === 'withdrawn')).toBe(true);
+  });
+});

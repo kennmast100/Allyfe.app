@@ -65,7 +65,7 @@ export const VTick = () => (
 
 export const StatusTag = ({ job, artisanView }: { job: Job; artisanView?: boolean }) => (
   <span className={'tag ' + JOB_STATUS_TONE[job.status]}>
-    {artisanView && job.status === 'awaiting_client' ? 'Waiting for client' : job.status === 'ready' && !job.supply && !job.deliveredMaterials.length ? 'Ready to start' : JOB_STATUS_LABEL[job.status]}
+    {job.materials && job.status === 'awarded' ? (job.supply?.orders.some((o) => ['issued', 'confirmed'].includes(o.status)) ? 'Paid · being prepared' : job.supply?.plan ? 'Offer ready to pay' : 'Vendors pricing') : job.materials && job.status === 'completed' ? 'Delivered' : artisanView && job.status === 'awaiting_client' ? 'Waiting for client' : job.status === 'ready' && !job.supply && !job.deliveredMaterials.length ? 'Ready to start' : JOB_STATUS_LABEL[job.status]}
   </span>
 );
 

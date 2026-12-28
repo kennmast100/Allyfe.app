@@ -603,11 +603,12 @@ export type SupplyOption = {
   substitutions: number;
 };
 
-const finish = (kind: SupplyOption['kind'], allocations: Allocation[], _offers: SupplyOffer[], need: Record<string, number>, vendorId?: string): SupplyOption => {
+const finish = (kind: SupplyOption['kind'], allocations: Allocation[], offers: SupplyOffer[], need: Record<string, number>, vendorId?: string): SupplyOption => {
   const vendorIds = [...new Set(allocations.map((a) => a.vendorId))];
   const materials = allocations.reduce((s, a) => s + a.qty * a.unitPrice, 0);
-  // Vendors don't deliver: the representative adds Allyfe's delivery fee when sending the quotation.
-  const delivery = 0;
+  // On job supply vendors don't deliver (fee 0): the representative adds Allyfe's delivery fee. On
+  // materials-only orders each chosen vendor delivers for the fee in their offer.
+  const delivery = vendorIds.reduce((t, v) => t + (offers.find((o) => o.vendorId === v && o.status === 'active')?.deliveryFee ?? 0), 0);
   const got: Record<string, number> = {};
   for (const a of allocations) got[a.lineId] = (got[a.lineId] ?? 0) + a.qty;
   const uncovered = Object.entries(need).filter(([id, q]) => q > (got[id] ?? 0)).map(([lineId, q]) => ({ lineId, qty: q - (got[lineId] ?? 0) }));
@@ -635,6 +636,21 @@ export function compareOffers(supply: Pick<Supply, 'lines' | 'orders' | 'offers'
     if (opt.complete) options.push(opt);
   }
   return options.sort((a, b) => a.total - b.total);
+}
+
+/** One vendor's offer as an option, even if it covers only part of what's needed (the client buys it directly). */
+export function vendorOption(supply: Pick<Supply, 'lines' | 'orders' | 'offers'>, vendorId: string): SupplyOption | undefined {
+  const need = supplyNeed(supply);
+  const offers = supply.offers.filter((o) => o.status === 'active');
+  const o = offers.find((x) => x.vendorId === vendorId);
+  if (!o) return undefined;
+  const allocations: Allocation[] = [];
+  for (const [lineId, q] of Object.entries(need)) {
+    if (q <= 0) continue;
+    const it = o.items.find((i) => i.lineId === lineId);
+    if (it && it.qty > 0) allocations.push({ lineId, vendorId, offerId: o.id, qty: Math.min(q, it.qty), unitPrice: it.unitPrice, ...(it.substitute ? { substitute: it.substitute } : {}) });
+  }
+  return allocations.length ? finish('single', allocations, offers, need, vendorId) : undefined;
 }
 
 /**

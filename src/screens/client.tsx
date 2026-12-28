@@ -100,6 +100,16 @@ export function ClientHome() {
           </span>
         </div>
       </div>
+      <button className="card buy-mat" onClick={() => go({ name: 'buyMaterials' })}>
+        <span className="buy-mat-ic">
+          <Icon name="requests" size={24} />
+        </span>
+        <span className="grow">
+          <b className="t15">Buy materials</b>
+          <span className="small block">No artisan needed. Vendors across Nigeria send their prices with delivery.</span>
+        </span>
+        <Icon name="chev" size={14} />
+      </button>
       {active.length > 0 && (
         <>
           <h3>Your projects</h3>
@@ -660,11 +670,11 @@ function JobCard({ job }: { job: Job }) {
   const pending = job.bids.filter((b) => b.status === 'pending').length;
   return (
     <button className="card job-card" onClick={() => go({ name: 'job', jobId: job.id })}>
-      <div className="ph">{a ? <Avatar spec={a.avatar} size={44} /> : <Picture src={job.media[0] ?? 'room'} />}</div>
+      <div className="ph">{a ? <Avatar spec={a.avatar} size={44} /> : job.materials && !job.media.length ? <span className="m-ph"><Icon name="requests" size={22} /></span> : <Picture src={job.media[0] ?? 'room'} />}</div>
       <div className="grow">
         <b className="t14">{job.title}</b>
         <div className="small">
-          {a ? a.name : job.status === 'open' ? (pending ? `${pending} bid${pending > 1 ? 's' : ''} to review` : 'Waiting for bids') : job.category}
+          {job.materials ? `Materials · ${job.supply?.lines.length ?? 0} item${job.supply?.lines.length === 1 ? '' : 's'}` : a ? a.name : job.status === 'open' ? (pending ? `${pending} bid${pending > 1 ? 's' : ''} to review` : 'Waiting for bids') : job.category}
           {job.scheduledDay ? ` · ${dayLabel(job.scheduledDay)}` : ''}
         </div>
         <StatusTag job={job} />

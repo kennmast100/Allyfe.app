@@ -34,6 +34,7 @@ export type Route =
   | { name: 'terms' }
   | { name: 'deleteAccount' }
   | { name: 'shareLink' }
+  | { name: 'buyMaterials'; vendorId?: string; postId?: string; item?: { name: string; unit: string } }
   | { name: 'me' }
   | { name: 'support' }
   | { name: 'ticket'; ticketId: string }

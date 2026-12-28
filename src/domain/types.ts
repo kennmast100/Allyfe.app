@@ -173,6 +173,7 @@ export type SupplyOffer = {
   id: string;
   vendorId: string;
   items: OfferItem[];
+  /** Materials-only orders: the vendor delivers and prices it. On job supply Allyfe delivers, so it is 0. */
   deliveryFee: number;
   deliveryDays: number;
   note: string;
@@ -296,6 +297,12 @@ export type Job = {
   escrow: number;
   /** Allyfe Supply procurement request, created when the client accepts a quotation with materials. */
   supply?: Supply;
+  /**
+   * A materials-only order: the client buys materials with no artisan. Vendors anywhere in Nigeria price it,
+   * delivery included. `withRep`: an Allyfe representative compares the offers and sends the best one;
+   * otherwise the client compares and buys directly. `vendorId`: asked of one vendor only (from their post).
+   */
+  materials?: { withRep: boolean; vendorId?: string; postId?: string };
   /** Optional specialisation within the job role, e.g. "Kitchen cabinets". */
   specialisation?: string;
   /** Everything vendors have already delivered to the client for this job. */

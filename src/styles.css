@@ -781,3 +781,16 @@ button:not(:disabled):active, a:active, label.photo-in:active, [role='button']:a
 .share-qr-mark { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); background: #fff; border-radius: 10px; padding: 5px; }
 .share-scan { color: var(--orange); font-weight: 700; font-size: 13.5px; margin-top: 14px; }
 .share-url { font-size: 12px; opacity: 0.7; margin-top: 3px; word-break: break-all; }
+
+/* Buy materials */
+.buy-mat { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; margin-top: 14px; border: 1.5px solid var(--orange); background: #FFF8EB; }
+.buy-mat-ic { width: 46px; height: 46px; border-radius: 14px; background: var(--orange); color: #fff; display: grid; place-items: center; flex: none; }
+.t15 { font-size: 15px; }
+.m-item { display: flex; flex-direction: column; gap: 8px; }
+.m-qty { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
+.m-ph { width: 44px; height: 44px; border-radius: 12px; background: #FFF1D6; color: var(--orange); display: grid; place-items: center; }
+.offer-pick.best { border: 1.5px solid var(--teal); }
+.steps-list { padding-left: 18px; margin-top: 6px; }
+.steps-list li { margin: 3px 0; }
+.gap8 { gap: 8px; align-items: center; }
+.stock-buy { margin: 8px 12px 0; width: calc(100% - 24px); }

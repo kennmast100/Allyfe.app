@@ -89,9 +89,13 @@ export function viewFor(state: AppState, userId: string | null, alwaysShow: read
   for (const j of state.jobs) {
     const sp = j.supply;
     if (me?.role === 'client' && j.clientId === me.id) {
-      jobs.push({ ...j, history: historyFor(j, 'client'), supply: withoutOffers(sp, 'client') });
+      // Buying materials directly (no representative): the client compares every vendor's offer themselves.
+      const direct = j.materials && !j.materials.withRep && sp;
+      jobs.push({ ...j, history: historyFor(j, 'client'), supply: direct ? { ...sp, offers: sp.offers.filter((o) => o.status === 'active'), messages: sp.messages.filter((m) => m.thread === 'client') } : withoutOffers(sp, 'client') });
       if (j.artisanId) phoneOk.add(j.artisanId);
       supplyPeople(sp);
+      // On a materials order the vendor delivers, so the client can call the vendors they bought from.
+      if (j.materials) sp?.orders.forEach((o) => o.status !== 'cancelled' && phoneOk.add(o.vendorId));
       continue;
     }
     if (me?.role === 'artisan') {
@@ -115,6 +119,26 @@ export function viewFor(state: AppState, userId: string | null, alwaysShow: read
       const myOrders = sp.orders.filter((o) => o.vendorId === me.id);
       const myOffer = sp.offers.some((o) => o.vendorId === me.id && o.status === 'active');
       const canOffer = openForOffers(j) && vendorServes(me, j);
+      if (j.materials && (myOrders.length || myOffer || canOffer)) {
+        // A materials order: the vendor needs the description, photos and area to price it (delivery included),
+        // and the address and the client's number only once they have an order to deliver.
+        const delivering = myOrders.some((o) => !['declined', 'cancelled'].includes(o.status));
+        jobs.push({
+          ...j, bids: [], history: [], escrow: 0, deliveredMaterials: [], serviceFee: undefined, clientFee: undefined,
+          addr: delivering ? j.addr : '', geo: delivering ? j.geo : undefined,
+          supply: {
+            ...sp,
+            offers: sp.offers.filter((o) => o.vendorId === me.id),
+            messages: sp.messages.filter((m) => m.thread === me.id),
+            repRating: undefined,
+            orders: sp.orders.map((o) => (o.vendorId === me.id ? o : { id: o.id, ref: '', vendorId: '', status: o.status, at: o.at, deliveryFee: 0, lines: o.lines.map((l) => ({ ...l, name: '', unitPrice: 0, substitute: undefined })) })),
+            plan: undefined,
+          },
+        });
+        if (delivering) phoneOk.add(j.clientId);
+        if (sp.repId) phoneOk.add(sp.repId);
+        continue;
+      }
       if (myOrders.length || myOffer || canOffer) {
         jobs.push({
           ...j, desc: '', media: [], bids: [], history: [], escrow: 0, deliveredMaterials: [], serviceFee: undefined,
@@ -163,7 +187,7 @@ export function viewFor(state: AppState, userId: string | null, alwaysShow: read
       if (j.artisanId) phoneOk.add(j.artisanId);
       continue;
     }
-    if (me?.role === 'rep' && sp && (sp.repId === me.id || (!sp.repId && j.city === me.city))) {
+    if (me?.role === 'rep' && sp && !(j.materials && !j.materials.withRep) && (sp.repId === me.id || (!sp.repId && j.city === me.city))) {
       // The representative coordinates sourcing, so sees every offer and order for their requests.
       jobs.push({ ...j, bids: j.bids.filter((b) => b.id === j.acceptedBidId) });
       phoneOk.add(j.clientId);
@@ -302,7 +326,7 @@ export function vendorQueue(state: AppState, vendorId: string) {
 /** A representative's supply requests, and which need them to act now. */
 export function repQueue(state: AppState, repId: string) {
   const r = state.users[repId];
-  const all = state.jobs.filter((j) => j.supply && r && (j.supply.repId === repId || (!j.supply.repId && j.city === r.city)));
+  const all = state.jobs.filter((j) => j.supply && r && !(j.materials && !j.materials.withRep) && (j.supply.repId === repId || (!j.supply.repId && j.city === r.city)));
   const needsRep = (j: Job) => {
     const sp = j.supply!;
     if (sp.status === 'cancelled' || sp.status === 'complete') return false;
