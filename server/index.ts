@@ -91,7 +91,7 @@ if (process.env.RESTORE_FROM) {
 const staff = adminsFromEnv(process.env.ADMIN_ACCOUNTS, normalizePhone);
 staff.problems.forEach((p) => console.warn(p));
 // A new production database starts empty, apart from the staff accounts. Staging starts with the demo people.
-const core = await createCore(storage, { allowDemoActions: DEMO, simulatePayouts: !PAYSTACK_KEY, seed: DEMO ? () => seedState() : () => emptyState(staff.admins) });
+const core = await createCore(storage, { allowDemoActions: DEMO, simulatePayouts: DEMO && !PAYSTACK_KEY, seed: DEMO ? () => seedState() : () => emptyState(staff.admins) });
 {
   // Staff added to ADMIN_ACCOUNTS later are created on the next start.
   const users = core.snapshot().state.users;
@@ -261,6 +261,9 @@ const server = createServer(async (req, res) => {
             if ('error' in b) return send(res, b.status, { error: b.error, rev: core.snapshot().rev, state: viewNow() });
             action = { ...action, bank: b.bank };
           }
+          // Production never pretends a payment happened: without Paystack, paying is switched off.
+          if (!payments && !DEMO && PAYING_ACTIONS.includes(action?.type))
+            return send(res, 503, { error: 'Payments are not open yet. Please try again soon.', rev: core.snapshot().rev, state: viewNow() });
           // With Paystack, an action that takes the client's money waits for the payment at checkout.
           if (payments && userId && PAYING_ACTIONS.includes(action?.type)) {
             const now = Number.isFinite(req0.now) && Math.abs(req0.now - Date.now()) < 60_000 ? req0.now : Date.now();
