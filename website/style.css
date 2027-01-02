@@ -35,6 +35,8 @@ ol.steps b{color:var(--navy)}
 .contact{background:var(--navy);color:#fff;border-radius:20px;padding:36px;display:flex;flex-wrap:wrap;gap:20px;align-items:center;justify-content:space-between}
 .contact h2{color:#fff}
 .contact p{color:#cbd5e1;margin:0}
+.contact .addr{font-style:normal;color:#cbd5e1;margin-top:12px;line-height:1.6}
+.contact .addr a{color:#fff}
 .btn{display:inline-block;background:var(--orange);color:var(--navy);font-weight:700;text-decoration:none;padding:12px 22px;border-radius:12px}
 footer{border-top:1px solid var(--line);padding:28px 0;color:var(--muted);font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 24px;justify-content:space-between}
